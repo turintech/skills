@@ -175,28 +175,30 @@ if __name__ == "__main__":
 
 
 class WebUiBestTests(unittest.TestCase):
-    @staticmethod
-    def version(number: int, fitness: float | None, sha: str | None = "abc", status: str = "scored") -> dict:
-        return {"version": number, "label": f"v{number}", "fitness": fitness, "versionSha": sha, "displayStatus": status}
+    VERSIONS = [{"id": f"ver-{n}", "version": n, "label": f"v{n}", "fitness": f} for n, f in ((1, 0.9), (2, 0.2))]
 
-    def test_highest_composite_score_like_the_web_ui(self) -> None:
-        best = collector.web_ui_best([self.version(1, 0.2), self.version(2, 0.7), self.version(3, 0.4)])
-        self.assertEqual(best, {"version": 2, "label": "v2", "fitness": 0.7})
+    def test_the_run_records_best_not_the_highest_score(self) -> None:
+        best = collector.web_ui_best({"bestVersionId": "ver-2"}, self.VERSIONS)
+        self.assertEqual(best, {"version": 2, "label": "v2", "fitness": 0.2})
 
-    def test_a_tie_goes_to_the_earlier_version(self) -> None:
-        self.assertEqual(collector.web_ui_best([self.version(1, 0.5), self.version(2, 0.5)])["version"], 1)
+    def test_no_best_when_the_run_names_none(self) -> None:
+        self.assertIsNone(collector.web_ui_best({}, self.VERSIONS))
+        self.assertIsNone(collector.web_ui_best({"bestVersionId": None}, self.VERSIONS))
 
-    def test_failed_unscored_and_shaless_versions_are_skipped(self) -> None:
-        versions = [
-            self.version(1, 0.3),
-            self.version(2, 0.9, status="execution_failed"),
-            self.version(3, 0.8, sha=None),
-            self.version(4, None),
-        ]
-        self.assertEqual(collector.web_ui_best(versions)["version"], 1)
+    def test_a_best_missing_from_the_versions_is_none_and_said(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertIsNone(collector.web_ui_best({"id": "run-1", "bestVersionId": "ver-9"}, self.VERSIONS))
+        self.assertEqual(err.getvalue().count("run run-1: its Best ver-9 is not in its versions"), 1)
 
-    def test_no_best_unless_a_score_beats_the_baseline(self) -> None:
-        self.assertIsNone(collector.web_ui_best([self.version(1, 0.0), self.version(2, -0.1)]))
+    def test_a_snapshot_says_a_missing_best_once(self) -> None:
+        payloads = collector.load_from_dir(str(FIXTURES))
+        payloads["run"]["bestVersionId"] = "ver-9"
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            snapshot = collector.build_snapshot(payloads, collected_at="2026-09-02T00:00:00+00:00")
+        self.assertIsNone(snapshot["webUiBest"])
+        self.assertEqual(err.getvalue().count("its Best ver-9 is not in its versions"), 1)
 
     def test_fixture_snapshot_names_the_web_uis_best(self) -> None:
         snapshot = collector.build_snapshot(collector.load_from_dir(str(FIXTURES)), collected_at="2026-09-02T00:00:00+00:00")
@@ -207,7 +209,8 @@ class BestLinesTests(unittest.TestCase):
     @staticmethod
     def defs(**kinds: str) -> dict:
         directions = {"latency_ms": False, "fps": True, "quality": True, "compile_s": False}
-        return {k: {"key": k, "kind": v, "higherIsBetter": directions.get(k, True), "unit": None} for k, v in kinds.items()}
+        return {k: {"key": k, "kind": v, "higherIsBetter": directions.get(k, True), "unit": None,
+                    "source": "agent" if v == "quality" else "worker"} for k, v in kinds.items()}
 
     @staticmethod
     def version(n: int, **pcts: float | None) -> dict:
@@ -273,7 +276,7 @@ class BestLinesTests(unittest.TestCase):
 
     @staticmethod
     def metric(kind: str, higher: bool, unit: str | None) -> dict:
-        return {"kind": kind, "higherIsBetter": higher, "platformUnit": unit, "unit": unit}
+        return {"kind": kind, "higherIsBetter": higher, "platformUnit": unit, "unit": unit, "source": "worker"}
 
     def test_a_stored_direction_its_platform_unit_contradicts_is_flagged_not_changed(self) -> None:
         defs = {
@@ -312,6 +315,70 @@ class BestLinesTests(unittest.TestCase):
             "latency": self.metric("harness", None, "ms"),
         }
         self.assertEqual(collector.direction_checks(defs), [])
+
+
+class LeadMetricTests(unittest.TestCase):
+    """The Web UI's rule: worker metrics by importance high, medium, low, none, then unset; the first with a change."""
+
+    @staticmethod
+    def defs(*specs: tuple[str, str | None, str]) -> dict:
+        return {n: {"key": n, "kind": "target", "higherIsBetter": False, "unit": None, "importance": imp, "source": src}
+                for n, imp, src in specs}
+
+    @staticmethod
+    def version(n: int, status: str = "scored", **pcts: float | None) -> dict:
+        return {"version": n, "label": f"v{n}", "displayStatus": status, "metrics": {k: {"mean": 1.0, "pctBetter": p} for k, p in pcts.items()}}
+
+    def test_order_is_importance_tiers_then_run_order_and_worker_only(self) -> None:
+        defs = self.defs(("a", None, "worker"), ("b", "low", "worker"), ("c", "none", "worker"), ("d", "high", "worker"),
+                         ("e", "medium", "worker"), ("f", "high", "agent"), ("g", "high", "worker"))
+        self.assertEqual(collector.lead_order(defs), ["d", "g", "e", "b", "c", "a"])
+
+    def test_the_first_metric_with_a_change_leads_and_zero_counts(self) -> None:
+        defs = self.defs(("high_one", "high", "worker"), ("low_one", "low", "worker"))
+        order = collector.lead_order(defs)
+        self.assertEqual(collector.lead_metric(order, [self.version(1, high_one=None, low_one=5.0)]), "low_one")
+        self.assertEqual(collector.lead_metric(order, [self.version(1, high_one=0.0, low_one=5.0)]), "high_one")
+
+    def test_only_the_first_ten_measured_versions_that_did_not_fail_count(self) -> None:
+        order = ["x", "y"]
+        failed = self.version(1, "execution_failed", x=3.0, y=1.0)
+        quiet = [self.version(n, x=None, y=1.0) for n in range(2, 12)]
+        self.assertEqual(collector.lead_metric(order, [failed, *quiet]), "y")
+        self.assertEqual(collector.lead_metric(order, [*quiet, self.version(12, x=3.0, y=1.0)]), "y")
+        self.assertEqual(collector.lead_metric(order, [self.version(2, x=3.0, y=1.0)]), "x")
+        unmeasured = {"version": 0, "label": "v0", "metrics": {"x": {"mean": None, "pctBetter": 4.0}}}
+        self.assertEqual(collector.lead_metric(order, [unmeasured, *quiet[:9], self.version(12, x=3.0)]), "x")
+
+    def test_best_lines_names_the_lead_metric_and_order(self) -> None:
+        # z_high is first in the order but has no change, so m_high leads; the order is not alphabetical.
+        defs = self.defs(("a_low", "low", "worker"), ("z_high", "high", "worker"), ("m_high", "high", "worker"))
+        versions = [self.version(1, z_high=None, m_high=4.0, a_low=9.0)]
+        winners = {"m_high": {"raw": {"version": 1, "label": "v1", "pctBetter": 4.0}},
+                   "a_low": {"raw": {"version": 1, "label": "v1", "pctBetter": 9.0}}}
+        lines = collector.best_lines(defs, versions, winners, None)
+        self.assertEqual((lines["metric"], lines["order"]), ("m_high", ["z_high", "m_high", "a_low"]))
+        self.assertIn("leads with the best version on m_high", lines["lede"])
+
+
+class RankingAndFrontTests(unittest.TestCase):
+    def test_better_verdicts_rank_before_a_larger_change(self) -> None:
+        # On compile_runtime, v4 has the largest change (0.0%) but only a pending verdict; v2 (-10.0%) is "better".
+        snapshot = collector.build_snapshot(collector.load_from_dir(str(FIXTURES)), collected_at="2026-09-02T00:00:00+00:00")
+        self.assertEqual([(r["label"], r["verdict"]) for r in snapshot["rankings"]["compile_runtime"]],
+                         [("v2", "better"), ("v4", "pending"), ("v1", "pending")])
+        self.assertEqual(snapshot["perMetricWinners"]["compile_runtime"]["raw"]["label"], "v2")
+        rows = [{"verdict": "pending", "pctBetter": 30.0, "label": "v1"}, {"verdict": "better", "pctBetter": 10.0, "label": "v2"},
+                {"verdict": "better", "pctBetter": 12.0, "label": "v3"}, {"verdict": None, "pctBetter": 30.0, "label": "v4"}]
+        self.assertEqual([r["label"] for r in sorted(rows, key=collector.web_ui_rank)], ["v3", "v2", "v1", "v4"])
+
+    def test_fronts_pair_every_directed_metric_measured_twice(self) -> None:
+        defs = {"t": {"higherIsBetter": False}, "q": {"higherIsBetter": True}, "u": {"higherIsBetter": None}, "once": {"higherIsBetter": True}}
+        versions = [{"version": n, "label": f"v{n}", "metrics": {"t": {"mean": t}, "q": {"mean": q}, "u": {"mean": 1.0}}}
+                    for n, t, q in ((1, 10.0, 0.5), (2, 8.0, 0.4), (3, 12.0, 0.4))]
+        versions[0]["metrics"]["once"] = {"mean": 1.0}
+        self.assertEqual(collector.stored_fronts(versions, defs), {"t": {"q": ["v1", "v2"]}})
+        self.assertEqual(collector.stored_fronts(versions[:1], defs), {})
 
 
 class SteeringTests(unittest.TestCase):
@@ -512,11 +579,15 @@ class ClassificationAndReferenceTests(unittest.TestCase):
         self.assertIn({"target": "MatMul_triton_ms", "reference": "MatMul_cublas_ms"}, pairs)
         self.assertFalse(any(p["target"] == "simulation_fps" for p in pairs))
 
-    def test_quartiles(self) -> None:
-        q = collector.quartiles([4.0, 1.0, 3.0, 2.0])
-        self.assertAlmostEqual(q["q1"], 1.75)
-        self.assertAlmostEqual(q["median"], 2.5)
-        self.assertAlmostEqual(q["q3"], 3.25)
+    def test_quartiles_come_from_falcon_only(self) -> None:
+        stat = {"mean": 9.0, "runs": [4.0, 1.0, 3.0, 2.0]}
+        collector.use_falcon_stats(stat, {"mean": 2.5, "readings": 4, "median": 2.4, "q1": 1.8, "q3": 3.2})
+        self.assertEqual((stat["mean"], stat["median"], stat["q1"], stat["q3"]), (2.5, 2.4, 1.8, 3.2))
+        stat = {"mean": 9.0, "runs": [4.0, 1.0, 3.0, 2.0]}
+        collector.use_falcon_stats(stat, {"mean": 2.5, "readings": 4})
+        self.assertFalse({"median", "q1", "q3"} & set(stat))
+        snapshot = collector.build_snapshot(collector.load_from_dir(str(FIXTURES)), collected_at="2026-09-02T00:00:00+00:00")
+        self.assertTrue(all("q1" not in s for v in snapshot["versions"] for s in v["metrics"].values()))
 
     def test_reference_ratio_in_snapshot(self) -> None:
         def obs(group, name, value, higher):

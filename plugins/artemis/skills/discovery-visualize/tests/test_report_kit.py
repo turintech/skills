@@ -175,6 +175,21 @@ class RecipeTests(unittest.TestCase):
             [", a real gain", ", a real loss", ", within the noise", ", too few runs to tell yet", ""],
         )
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_headline_metric_is_the_collectors_lead_not_the_first_target(self) -> None:
+        # latency_ms is the first target, but with compile_runtime more important the Web UI opens on compile_runtime.
+        payloads = collect_discovery.load_from_dir(str(ROOT / "tests" / "fixtures" / "synthetic"))
+        for item in payloads["run"]["metricsSchema"]:
+            item["importance"] = {"m-latency": "low", "m-compile": "high"}.get(item["metricId"], item["importance"])
+        snapshot = collect_discovery.build_snapshot(payloads, collected_at="2026-09-02T00:00:00+00:00")
+        self.assertEqual(snapshot["bestLines"]["metric"], "compile_runtime")
+        self.assertEqual(next(m["key"] for m in snapshot["metrics"] if m["kind"] == "target"), "latency_ms")
+        recipe = (ROOT / "references" / "report-kit.md").read_text(encoding="utf-8")
+        line = next(row for row in recipe.splitlines() if row.startswith("const key = "))
+        script = "const S = " + json.dumps(snapshot) + ";\n" + line + "\nconsole.log(key);"
+        result = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(), "compile_runtime")
+
     def test_recipe_stops_when_there_is_no_best_version(self) -> None:
         recipe = (ROOT / "references" / "report-kit.md").read_text(encoding="utf-8")
         self.assertIn("if (!BL) throw new Error('No best version for ' + key + ': ' + S.perMetricWinners[key].reason", recipe)
@@ -321,7 +336,7 @@ class RecipeRenderTests(unittest.TestCase):
         snapshot = self.fixture_snapshot(True)
         for v in snapshot["versions"]:
             v["fitness"] = 0.9 if v["label"] == "v4" else 0.3
-        snapshot["webUiBest"] = collect_discovery.web_ui_best(snapshot["versions"])
+        snapshot["webUiBest"] = {"version": 4, "label": "v4", "fitness": 0.9}
         self.relead(snapshot)
         text = self.page_text(build_report.build(snapshot, self.recipe_page(), "Title"))
         self.assertIn("v4 is the Web UI’s Best: the highest Composite score", text)
