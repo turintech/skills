@@ -297,11 +297,12 @@ def _stat_payload(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def falcon_stats(compared: dict[str, Any] | None) -> dict[str, Any]:
-    """falcon's summary of one metric's readings, which `discovery compare` carries from CLI 1.1.17; {} on older CLIs."""
+    """falcon's summary of one metric's readings, which `discovery compare` carries from CLI 1.1.17 (median, q1 and q3 when
+    it sends them); {} on older CLIs."""
     if not compared or compared.get("mean") is None:
         return {}
     stats = {"mean": compared["mean"], "min": compared.get("min"), "max": compared.get("max"), "count": compared.get("readings")}
-    for optional in ("std", "ste"):
+    for optional in ("std", "ste", "median", "q1", "q3"):
         if compared.get(optional) is not None:
             stats[optional] = compared[optional]
     return stats
@@ -314,18 +315,6 @@ def use_falcon_stats(stat: dict[str, Any], compared: dict[str, Any] | None) -> N
         stat.pop("std", None)
         stat.pop("ste", None)
         stat.update(falcon)
-
-
-def quartiles(values: list[float]) -> dict[str, float]:
-    """First quartile, median and third quartile by linear interpolation (the usual "type 7")."""
-    ordered = sorted(values)
-
-    def at(p: float) -> float:
-        index = (len(ordered) - 1) * p
-        low, high = int(index), min(int(index) + 1, len(ordered) - 1)
-        return ordered[low] + (ordered[high] - ordered[low]) * (index - low)
-
-    return {"q1": at(0.25), "median": at(0.5), "q3": at(0.75)}
 
 
 def falcon_vs_baseline(compared: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -371,6 +360,12 @@ def _is_better(value: float, incumbent: float, higher_is_better: bool) -> bool:
     return value > incumbent if higher_is_better else value < incumbent
 
 
+def web_ui_rank(row: dict[str, Any]) -> tuple[bool, float]:
+    """How the Web UI ranks versions on one metric: falcon's "better" verdicts first, then the largest change. With a
+    stable sort, a tie keeps version order."""
+    return row["verdict"] != "better", -row["pctBetter"]
+
+
 def _eligible(version: dict[str, Any]) -> bool:
     return (
         version.get("lifecycle") == "completed"
@@ -379,18 +374,13 @@ def _eligible(version: dict[str, Any]) -> bool:
     )
 
 
-def web_ui_best(versions: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The version the Web UI badges Best: the highest Composite score among versions that scored, have a sha and
-    did not fail, the earlier one on a tie, and none unless that score is above 0 (better than the baseline)."""
-    best = None
-    for version in versions:  # in version order, so a tie keeps the earlier version
-        if version.get("fitness") is None or not version.get("versionSha"):
-            continue
-        if version.get("displayStatus") in ("generation_failed", "execution_failed", "scoring_failed"):
-            continue
-        if best is None or version["fitness"] > best["fitness"]:
-            best = version
-    if best is None or best["fitness"] <= 0:
+def web_ui_best(run: dict[str, Any], versions: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The version the Web UI badges Best: falcon's `bestVersionId` on the run record (`discovery get`), never worked
+    out here. None when the run names no Best, or names a version the run's version list doesn't hold."""
+    best = next((v for v in versions if run.get("bestVersionId") and v.get("id") == run["bestVersionId"]), None)
+    if best is None:
+        if run.get("bestVersionId"):
+            print(f"collect_discovery.py: run {run.get('id')}: its Best {run['bestVersionId']} is not in its versions, so the page names no Best", file=sys.stderr)
         return None
     return {"version": best["version"], "label": best["label"], "fitness": best["fitness"]}
 
@@ -422,6 +412,27 @@ def _pct(value: float) -> str:
     return ("+" if value >= 0 else "\u2212") + f"{abs(value):.1f}%"
 
 
+IMPORTANCE_TIERS = ("high", "medium", "low", "none")
+
+
+def lead_order(metric_defs: dict[str, dict[str, Any]]) -> list[str]:
+    """The worker metrics in the order the Web UI's Versions graphs try them: importance high, medium, low, none, then
+    unset, and run order within a tier (artemis-ui, projects.$id.discover.$runId.versions.index.tsx)."""
+    def tier(name: str) -> int:
+        importance = metric_defs[name].get("importance")
+        return IMPORTANCE_TIERS.index(importance) if importance in IMPORTANCE_TIERS else len(IMPORTANCE_TIERS)
+
+    return sorted((n for n, d in metric_defs.items() if d.get("source") == "worker"), key=tier)
+
+
+def lead_metric(order: list[str], versions: list[dict[str, Any]]) -> str | None:
+    """The first metric in `order` with a change (falcon's, 0.0% included) on any of the first 10 measured versions
+    that did not fail: the metric the Web UI's Versions graphs open on."""
+    measured = [v for v in versions if v.get("displayStatus") not in ("generation_failed", "execution_failed")
+                and any(s.get("mean") is not None for s in (v.get("metrics") or {}).values())][:10]
+    return next((n for n in order if any(((v.get("metrics") or {}).get(n) or {}).get("pctBetter") is not None for v in measured)), None)
+
+
 def best_lines(
     metric_defs: dict[str, dict[str, Any]],
     versions: list[dict[str, Any]],
@@ -429,8 +440,10 @@ def best_lines(
     ui_best: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
     """The sentences every report and chat answer carries verbatim: which version leads and why, and each
-    measured metric whose own best is another version. None when no target metric has a best version."""
-    key = next((n for n, d in metric_defs.items() if d["kind"] == "target" and d.get("role") != "reference"), None)
+    measured metric whose own best is another version. The lead metric is the one the Web UI opens on (lead_metric);
+    None when no metric has a change or a best version."""
+    order = lead_order(metric_defs)
+    key = lead_metric(order, versions)
     if key is None:
         return None
     by_number = {v["version"]: v for v in versions}
@@ -469,7 +482,9 @@ def best_lines(
         lede += " Best on a single metric instead: " + "; ".join(elsewhere) + "."
     for line in direction_checks(metric_defs):
         lede += " " + line
-    return {"version": lead["version"], "label": lead["label"], "byComposite": by_composite, "lede": lede, "notes": notes}
+    # order: the lead order above, so a page lays its panels out the way the headline chose, not by a second sort.
+    return {"version": lead["version"], "label": lead["label"], "metric": key, "byComposite": by_composite, "lede": lede,
+            "notes": notes, "order": order}
 
 
 def _instant(value: Any) -> datetime | None:
@@ -577,6 +592,17 @@ def pareto_front(
     return front
 
 
+def stored_fronts(versions: list[dict[str, Any]], metric_defs: dict[str, dict[str, Any]]) -> dict[str, dict[str, list[str]]]:
+    """The Pareto front of every pair of directed metrics measured on two or more versions: fronts[a][b] lists the labels
+    on it, a before b in metric order. Pages draw these and work out no front themselves (until falcon computes it)."""
+    def measured(name: str) -> int:
+        return sum(1 for v in versions if ((v.get("metrics") or {}).get(name) or {}).get("mean") is not None)
+
+    keys = [name for name, d in metric_defs.items() if d["higherIsBetter"] is not None and measured(name) >= 2]
+    return {a: {b: [p["label"] for p in pareto_front(versions, [a, b], metric_defs) if not p["dominated"]] for b in keys[i + 1:]}
+            for i, a in enumerate(keys[:-1])}
+
+
 def build_snapshot(
     payloads: dict[str, Any],
     *,
@@ -659,7 +685,6 @@ def build_snapshot(
             )
             if readings:
                 stat["runs"] = [item["value"] for item in readings]
-                stat.update(quartiles(stat["runs"]))
         return joined
 
     schema_by_id = {item.get("metricId"): item for item in (run.get("metricsSchema") or []) if item.get("metricId")}
@@ -785,6 +810,7 @@ def build_snapshot(
                     "label": version["label"],
                     "mean": stat["mean"],
                     "pctBetter": stat.get("pctBetter"),
+                    "verdict": (stat.get("vsBaseline") or {}).get("verdict"),
                     "timesBetter": stat.get("timesBetter"),
                     "eligible": version["eligible"],
                     "lifecycle": version["lifecycle"],
@@ -792,8 +818,7 @@ def build_snapshot(
                     "experimentStatus": version.get("experimentStatus"),
                 }
             )
-        # Falcon's change, on the metric's own aggregator, as the Web UI ranks.
-        ranked.sort(key=lambda row: -row["pctBetter"])
+        ranked.sort(key=web_ui_rank)
         rankings[name] = ranked
         raw = ranked[0] if ranked else None
         eligible_rows = [row for row in ranked if row["eligible"]]
@@ -882,6 +907,7 @@ def build_snapshot(
             "note": "Analytical view over the named axes, not an Artemis verdict.",
         }
 
+    ui_best = web_ui_best(run, versions)
     return {
         "schemaVersion": SCHEMA_VERSION,
         "collectedAt": collected_at,
@@ -926,8 +952,8 @@ def build_snapshot(
         "rankings": rankings,
         "runningBest": running_best,
         "perMetricWinners": winners,
-        "webUiBest": web_ui_best(versions),
-        "bestLines": best_lines(metric_defs, versions, winners, web_ui_best(versions)),
+        "webUiBest": ui_best,
+        "bestLines": best_lines(metric_defs, versions, winners, ui_best),
         "steering": steering_points(payloads.get("chat"), versions),
         "executionSummary": {
             **lifecycle_counts,
@@ -936,6 +962,7 @@ def build_snapshot(
         },
         "experimentSummary": status_counts,
         "pareto": pareto,
+        "fronts": stored_fronts(versions, metric_defs),
         "references": reference_pairs,
     }
 
