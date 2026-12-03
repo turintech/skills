@@ -123,7 +123,7 @@ External changes requiring approval:
 
 Omit fields that do not apply. A missing prerequisite is not a user choice. The **commit** is the exact imported commit (`gitHash`) later checked against a discovery's `baselineVersionSha`.
 
-For discovery or validation, settle the correctness gate, metric and direction, runner, and stopping boundary; for discovery also settle the task, model, and version budget. For Maintain, settle scan/fix scope, model when overriding the default, and whether fixes stop at a Branch in Artemis, a pushed git branch, or a pull request.
+For discovery or validation, settle the correctness gate, metric and direction, runner, and stopping boundary; for discovery also settle the task, model, and version budget. For Maintain, settle scan/fix scope, where a Scan runs (on Artemis, or with the user's own coding agent in a local checkout; `maintain` asks), model when overriding the default, and whether fixes stop at a Branch in Artemis, a pushed git branch, or a pull request.
 
 ## 5. Make long-running work deliberate
 
