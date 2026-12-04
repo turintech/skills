@@ -374,6 +374,43 @@ def _eligible(version: dict[str, Any]) -> bool:
     )
 
 
+GATE_NAMES = {"eligible", "is_eligible", "eligibility", "gate", "gate_ok", "gate_pass", "gate_passed", "passed_gate", "passes_gate"}
+GATE_WORDS = {"eligible", "eligibility", "gate"}  # a word of the name, split on "_": referee_eligible, gate_v2 (never aggregate_ms)
+
+
+def named_as_gate(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in GATE_NAMES or bool(GATE_WORDS & set(lowered.split("_")))
+
+
+def detect_gate_metric(metric_defs: dict[str, dict[str, Any]], versions: list[dict[str, Any]]) -> str | None:
+    """The run's own gate when no --gate-metric is given: the one metric named as a gate (GATE_NAMES, or a word of the name
+    in GATE_WORDS) whose readings are 0 or 1: every run 0 or 1 where the runs are stored, and every mean between 0 and 1.
+    A failed version can read 0 on everything else (no output, no errors), so without the gate it wins.
+    None when there is no such metric, or several: then nothing is guessed."""
+    found = []
+    for name in metric_defs:
+        if not named_as_gate(name):
+            continue
+        stats = [((v.get("metrics") or {}).get(name) or {}) for v in versions]
+        means = [st["mean"] for st in stats if st.get("mean") is not None]
+        runs = [r for st in stats for r in (st.get("runs") or [])]
+        if means and all(0 <= r <= 1 for r in means) and all(r in (0, 1) for r in runs):
+            found.append(name)
+    if len(found) > 1:
+        print(f"collect_discovery.py: {', '.join(found)} could each be the run's gate, so none is applied; pass --gate-metric", file=sys.stderr)
+    return found[0] if len(found) == 1 else None
+
+
+def drawable_tradeoff(metric_defs: dict[str, dict[str, Any]], usable: list[dict[str, Any]]) -> list[str]:
+    """The metrics a trade-off can draw: directed targets falcon compared on two or more of `usable` (the versions that
+    passed the gate). The page and build_studio.py read the list; neither works it out again."""
+    def compared(name: str) -> int:
+        return sum(1 for v in usable if (((v.get("metrics") or {}).get(name) or {}).get("vsBaseline") or {}).get("improvementPct") is not None)
+
+    return [name for name, d in metric_defs.items() if d["kind"] == "target" and d["higherIsBetter"] is not None and compared(name) >= 2]
+
+
 def web_ui_best(run: dict[str, Any], versions: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The version the Web UI badges Best: falcon's `bestVersionId` on the run record (`discovery get`), never worked
     out here. None when the run names no Best, or names a version the run's version list doesn't hold."""
@@ -438,6 +475,7 @@ def best_lines(
     versions: list[dict[str, Any]],
     winners: dict[str, dict[str, Any]],
     ui_best: dict[str, Any] | None,
+    gated: tuple[dict[str, Any], str] | None = None,
 ) -> dict[str, Any] | None:
     """The sentences every report and chat answer carries verbatim: which version leads and why, and each
     measured metric whose own best is another version. The lead metric is the one the Web UI opens on (lead_metric);
@@ -455,6 +493,9 @@ def best_lines(
         return None
     if by_composite:
         lede = f"{lead['label']} is the Web UI\u2019s Best: the highest Composite score, the platform\u2019s roll-up of the metrics by importance."
+    elif gated:  # the Web UI's Best failed the run's own gate (gated = (that Best, the gate metric)), so it is not led with
+        lede = (f"The Web UI\u2019s Best is {gated[0]['label']}, by Composite score, but it failed the gate ({gated[1]} below 1) "
+                f"and its values are not usable, so this page leads with the best version on {key}.")
     elif ui_best:
         lede = (f"The Web UI\u2019s Best is {ui_best['label']}, by Composite score, but Artemis has no change on {key} for it, "
                 f"so this page leads with the best version on {key}.")
@@ -480,11 +521,13 @@ def best_lines(
         notes[name] = f"{own['label']} is best on {name}"
     if elsewhere:
         lede += " Best on a single metric instead: " + "; ".join(elsewhere) + "."
-    for line in direction_checks(metric_defs):
+    checks = direction_checks(metric_defs)
+    for line in checks:
         lede += " " + line
+    # checks: the same lines on their own, so a page that does not print the lede can still carry each word for word.
     # order: the lead order above, so a page lays its panels out the way the headline chose, not by a second sort.
     return {"version": lead["version"], "label": lead["label"], "metric": key, "byComposite": by_composite, "lede": lede,
-            "notes": notes, "order": order}
+            "notes": notes, "checks": checks, "order": order}
 
 
 def _instant(value: Any) -> datetime | None:
@@ -609,6 +652,8 @@ def build_snapshot(
     collected_at: str,
     base_url: str | None = None,
     pareto_axes: list[str] | None = None,
+    gate_metric: str | None = None,
+    gate_optional: bool = False,
 ) -> dict[str, Any]:
     run = payloads["run"]
     if isinstance(run, dict) and isinstance(run.get("docs"), list) and run["docs"]:
@@ -784,6 +829,29 @@ def build_snapshot(
         record["eligible"] = _eligible(record)
         versions.append(record)
 
+    # The run's own gate: a 0/1 metric (named by --gate-metric, else found by detect_gate_metric; "none" turns it off).
+    # A version that reads below 1 failed it, and its other readings are not usable (a load failure can write 0 for every
+    # error rate), so it is never ranked, never a winner, never on a front.
+    gate = None
+    if gate_metric is None:
+        gate_metric = detect_gate_metric(metric_defs, versions)
+        if gate_metric:
+            print(f"collect_discovery.py: gating on the run's own {gate_metric} metric (pass --gate-metric to name another, or none)", file=sys.stderr)
+    elif gate_metric == "none":
+        gate_metric = None
+    if gate_metric and gate_metric not in metric_defs:
+        if not gate_optional:
+            raise ValueError(f"unknown gate metric: {gate_metric}")
+        # A project's earlier runs may predate the gate: they keep their measurements, ungated.
+        print(f"collect_discovery.py: run {run_id} has no {gate_metric} metric, so no gate is applied to it", file=sys.stderr)
+        gate_metric = None
+    if gate_metric:
+        for version in versions:
+            reading = ((version.get("metrics") or {}).get(gate_metric) or {}).get("mean")
+            version["gateFailed"] = reading is not None and reading < 1
+        gate = {"metric": gate_metric, "failed": [v["label"] for v in versions if v["gateFailed"]]}
+    usable = [v for v in versions if not v.get("gateFailed")]
+
     rankings: dict[str, list[dict[str, Any]]] = {}
     running_best: dict[str, list[dict[str, Any]]] = {}
     winners: dict[str, dict[str, Any]] = {}
@@ -796,7 +864,7 @@ def build_snapshot(
         higher = bool(definition["higherIsBetter"])
         ranked: list[dict[str, Any]] = []
         unranked: list[str] = []
-        for version in versions:
+        for version in usable:
             stat = (version.get("metrics") or {}).get(name)
             if not stat or stat.get("mean") is None:
                 continue
@@ -835,7 +903,7 @@ def build_snapshot(
         series = []
         for version in versions:
             stat = (version.get("metrics") or {}).get(name)
-            mean = stat.get("mean") if stat else None
+            mean = stat.get("mean") if stat and not version.get("gateFailed") else None
             if mean is not None and (best_mean is None or _is_better(mean, best_mean, higher)):
                 best_mean = mean
                 best_version = version["version"]
@@ -903,11 +971,13 @@ def build_snapshot(
                 }
                 for axis in pareto_axes
             ],
-            "points": pareto_front(versions, pareto_axes, metric_defs),
+            "points": pareto_front(usable, pareto_axes, metric_defs),
             "note": "Analytical view over the named axes, not an Artemis verdict.",
         }
 
     ui_best = web_ui_best(run, versions)
+    ui_gated = bool(ui_best and ui_best["label"] in (gate or {}).get("failed", []))
+    lines = best_lines(metric_defs, usable, winners, None if ui_gated else ui_best, (ui_best, gate_metric) if ui_gated else None)
     return {
         "schemaVersion": SCHEMA_VERSION,
         "collectedAt": collected_at,
@@ -953,7 +1023,11 @@ def build_snapshot(
         "runningBest": running_best,
         "perMetricWinners": winners,
         "webUiBest": ui_best,
-        "bestLines": best_lines(metric_defs, versions, winners, ui_best),
+        "bestLines": lines,
+        "gate": gate,  # null when the run has no gate
+        # The metrics a trade-off can draw, and the stored-direction warnings on their own, so a page decides neither.
+        "tradeoffMetrics": drawable_tradeoff(metric_defs, usable),
+        "directionChecks": direction_checks(metric_defs),
         "steering": steering_points(payloads.get("chat"), versions),
         "executionSummary": {
             **lifecycle_counts,
@@ -962,7 +1036,7 @@ def build_snapshot(
         },
         "experimentSummary": status_counts,
         "pareto": pareto,
-        "fronts": stored_fronts(versions, metric_defs),
+        "fronts": stored_fronts(usable, metric_defs),
         "references": reference_pairs,
     }
 
@@ -976,6 +1050,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--base-url", help="Web UI origin, e.g. https://artemis.turintech.ai")
     parser.add_argument("--cli", default="artemis", help="The artemis binary to run (default: artemis on PATH)")
     parser.add_argument("--config", help="Passed to every artemis call as --config")
+    parser.add_argument("--gate-metric", help="The run's own 0/1 gate metric: a version below 1 failed it and is never ranked, "
+                        "a winner or on a front. Found by name when not given; none turns it off.")
     parser.add_argument(
         "--pareto",
         action="append",
@@ -1009,7 +1085,8 @@ def main(argv: list[str] | None = None) -> int:
         names: dict[str, str | None] = {}
         for item in sorted(list_project_runs(args.project, args.cli, args.config), key=lambda r: r.get("createdAt") or ""):
             try:
-                runs.append(build_snapshot(fetch_cli(item["id"], args.cli, args.config, names), collected_at=collected_at, base_url=args.base_url))
+                runs.append(build_snapshot(fetch_cli(item["id"], args.cli, args.config, names), collected_at=collected_at, base_url=args.base_url,
+                                           gate_metric=args.gate_metric, gate_optional=True))
             except (RuntimeError, ValueError) as error:
                 skipped.append({"id": item.get("id"), "status": item.get("status"), "reason": str(error)[:200]})
         result = {"schemaVersion": SCHEMA_VERSION, "kind": "project", "projectId": args.project, "collectedAt": collected_at, "runs": runs, "skipped": skipped}
@@ -1038,6 +1115,7 @@ def main(argv: list[str] | None = None) -> int:
             collected_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
             base_url=args.base_url,
             pareto_axes=parse_pareto_axes(args.pareto),
+            gate_metric=args.gate_metric,
         )
     except ValueError as error:
         print(f"collect_discovery.py: {error}", file=sys.stderr)

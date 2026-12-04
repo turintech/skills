@@ -381,6 +381,201 @@ class RankingAndFrontTests(unittest.TestCase):
         self.assertEqual(collector.stored_fronts(versions[:1], defs), {})
 
 
+class GateMetricTests(unittest.TestCase):
+    """--gate-metric: a version that reads 0 on the run's own 0/1 gate has no usable readings, so it is never ranked, a winner or on the front."""
+
+    @staticmethod
+    def payloads() -> dict:
+        payloads = collector.load_from_dir(str(FIXTURES))
+        for group in sorted({m["observationGroupId"] for m in payloads["metrics"]}):
+            payloads["metrics"].append({"metricId": "m-gate", "metricName": "gate_ok", "observationGroupId": group,
+                                        "mean": 0.0 if group == "obs-2" else 1.0, "min": 0.0, "max": 1.0, "count": 1})
+        return payloads
+
+    def test_a_gate_failure_is_never_ranked_a_winner_or_on_the_front(self) -> None:
+        plain = collector.build_snapshot(self.payloads(), collected_at="2026-09-02T00:00:00+00:00", pareto_axes=["latency_ms", "quality_score"], gate_metric="none")
+        self.assertEqual(plain["perMetricWinners"]["latency_ms"]["raw"]["label"], "v2", "without the flag v2 wins, so the test means something")
+        self.assertIsNone(plain["gate"])
+        snap = collector.build_snapshot(self.payloads(), collected_at="2026-09-02T00:00:00+00:00", pareto_axes=["latency_ms", "quality_score"], gate_metric="gate_ok")
+        self.assertEqual(snap["gate"], {"metric": "gate_ok", "failed": ["v2"]})
+        self.assertEqual([v["label"] for v in snap["versions"] if v["gateFailed"]], ["v2"])
+        self.assertNotIn("v2", [r["label"] for r in snap["rankings"]["latency_ms"]])
+        self.assertEqual(snap["perMetricWinners"]["latency_ms"]["raw"]["label"], "v4")
+        self.assertNotIn(2, [p["version"] for p in snap["pareto"]["points"]])
+        self.assertFalse(any("v2" in labels for row in snap["fronts"].values() for labels in row.values()), "no stored front holds a gate failure")
+        self.assertNotIn(2, [row["bestVersion"] for row in snap["runningBest"]["latency_ms"]])
+        v2 = next(v for v in snap["versions"] if v["version"] == 2)
+        self.assertIsNotNone(v2["metrics"]["latency_ms"]["mean"], "the snapshot keeps its raw readings; only the picks leave it out")
+
+    def test_a_gated_web_ui_best_is_named_and_not_led_with(self) -> None:
+        snap = collector.build_snapshot(self.payloads(), collected_at="2026-09-02T00:00:00+00:00", gate_metric="gate_ok")
+        self.assertEqual(snap["webUiBest"]["label"], "v2", "the Web UI's own Best is reported as it is")
+        self.assertEqual(snap["bestLines"]["label"], "v4")
+        self.assertIn("Best is v2, by Composite score, but it failed the gate (gate_ok below 1)", snap["bestLines"]["lede"])
+        self.assertNotIn("no change on", snap["bestLines"]["lede"])
+
+    def test_the_snapshot_draws_its_trade_off_from_versions_that_passed_the_gate(self) -> None:
+        from unittest import mock
+        seen = []
+        real = collector.drawable_tradeoff
+        with mock.patch.object(collector, "drawable_tradeoff", side_effect=lambda defs, usable: seen.append([v["label"] for v in usable]) or real(defs, usable)):
+            collector.build_snapshot(self.payloads(), collected_at="2026-09-02T00:00:00+00:00", gate_metric="gate_ok")
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn("v2", seen[0], "the gate failure is not counted")
+
+    def test_the_tradeoff_metrics_count_only_versions_that_passed_the_gate(self) -> None:
+        plain = collector.build_snapshot(self.payloads(), collected_at="2026-09-02T00:00:00+00:00", gate_metric="none")
+        gated = collector.build_snapshot(self.payloads(), collected_at="2026-09-02T00:00:00+00:00", gate_metric="gate_ok")
+        def count(s: dict, k: str) -> int:
+            return sum(1 for v in s["versions"] if not v.get("gateFailed") and ((v["metrics"].get(k) or {}).get("vsBaseline") or {}).get("improvementPct") is not None)
+
+        for snap in (plain, gated):
+            for key in snap["tradeoffMetrics"]:
+                self.assertGreaterEqual(count(snap, key), 2, key)
+                self.assertIsNotNone(next(m for m in snap["metrics"] if m["key"] == key)["higherIsBetter"])
+            self.assertTrue(all(count(snap, m["key"]) < 2 or m["higherIsBetter"] is None or m["kind"] != "target" or m["key"] in snap["tradeoffMetrics"] for m in snap["metrics"]))
+
+    def test_an_unknown_gate_metric_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            collector.build_snapshot(self.payloads(), collected_at="2026-09-02T00:00:00+00:00", gate_metric="no_such_metric")
+
+    def test_a_project_run_without_the_named_gate_keeps_its_readings_ungated(self) -> None:
+        # A gate added partway through a project: the earlier runs stay in, with a note, rather than being left out.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            snap = collector.build_snapshot(self.payloads(), collected_at="2026-09-02T00:00:00+00:00", gate_metric="no_such_metric", gate_optional=True)
+        self.assertIsNone(snap["gate"])
+        self.assertTrue(snap["versions"])
+        self.assertIn("has no no_such_metric metric, so no gate is applied to it", err.getvalue())
+
+    def test_project_mode_keeps_a_run_that_predates_the_named_gate(self) -> None:
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch.object(collector, "compare_available", return_value=True), \
+                mock.patch.object(collector, "list_project_runs", return_value=[{"id": "run-1", "createdAt": "2026-09-01"}]), \
+                mock.patch.object(collector, "fetch_cli", return_value=self.payloads()), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = collector.main(["--project", "p-1", "--gate-metric", "no_such_metric"])
+        self.assertEqual(code, 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["skipped"], [])
+        self.assertEqual(len(result["runs"]), 1)
+
+    def test_a_partial_gate_failure_is_named_below_1(self) -> None:
+        payloads = self.payloads()
+        for m in payloads["metrics"]:
+            if m["metricName"] == "gate_ok" and m["observationGroupId"] == "obs-2":
+                m["mean"] = 0.75
+        snap = collector.build_snapshot(payloads, collected_at="2026-09-02T00:00:00+00:00", gate_metric="gate_ok")
+        self.assertIn("failed the gate (gate_ok below 1)", snap["bestLines"]["lede"])
+        self.assertNotIn("= 0", snap["bestLines"]["lede"])
+
+
+class RunGateTests(unittest.TestCase):
+    """With no --gate-metric the run's own gate still applies: a failed version that reads 0 on every error rate wins nothing."""
+
+    @staticmethod
+    def payloads(*gates: str) -> dict:
+        payloads = collector.load_from_dir(str(FIXTURES))
+        for name in gates:
+            for group in sorted({m["observationGroupId"] for m in payloads["metrics"]}):
+                payloads["metrics"].append({"metricId": f"m-{name}", "metricName": name, "observationGroupId": group,
+                                            "mean": 0.0 if group == "obs-2" else 1.0, "min": 0.0, "max": 1.0, "count": 1})
+        return payloads
+
+    @staticmethod
+    def slots(snap: dict) -> set:
+        return {(name, kind) for name, won in snap["perMetricWinners"].items() for kind in ("raw", "eligible") if (won.get(kind) or {}).get("label") == "v2"}
+
+    def snapshot(self, *gates: str, **flags) -> dict:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return collector.build_snapshot(self.payloads(*gates), collected_at="2026-09-02T00:00:00+00:00", **flags)
+
+    def test_a_version_that_failed_the_runs_gate_wins_no_slot(self) -> None:
+        self.assertTrue(self.slots(self.snapshot("eligible", gate_metric="none")), "ungated, v2 wins a slot, so the test means something")
+        snap = self.snapshot("eligible")
+        self.assertEqual(snap["gate"], {"metric": "eligible", "failed": ["v2"]})
+        self.assertEqual(self.slots(snap), set())
+        self.assertNotIn("v2", [row["label"] for rows in snap["rankings"].values() for row in rows])
+        self.assertNotEqual(snap["bestLines"]["label"], "v2")
+
+    def test_the_collector_says_which_gate_it_applied(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            collector.build_snapshot(self.payloads("eligible"), collected_at="2026-09-02T00:00:00+00:00")
+        self.assertIn("gating on the run's own eligible metric", err.getvalue())
+
+    def test_two_gate_names_apply_neither(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            snap = collector.build_snapshot(self.payloads("eligible", "gate_ok"), collected_at="2026-09-02T00:00:00+00:00")
+        self.assertIsNone(snap["gate"])
+        self.assertIn("pass --gate-metric", err.getvalue())
+
+    def test_a_metric_not_named_as_a_gate_is_not_one(self) -> None:
+        self.assertIsNone(self.snapshot("accuracy_ok")["gate"], "0/1 readings alone don't make a gate")
+
+    def test_a_gate_name_with_readings_past_1_is_not_one(self) -> None:
+        payloads = self.payloads("eligible")
+        for m in payloads["metrics"]:
+            if m["metricName"] == "eligible" and m["mean"] == 1.0:
+                m["mean"] = 3.0
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(collector.build_snapshot(payloads, collected_at="2026-09-02T00:00:00+00:00")["gate"])
+
+    def test_a_gate_named_by_a_word_of_its_name_applies(self) -> None:
+        snap = self.snapshot("referee_eligible")
+        self.assertEqual(snap["gate"], {"metric": "referee_eligible", "failed": ["v2"]})
+        self.assertEqual(self.slots(snap), set(), "speech Run A: failed versions read WER 0 and must win nothing")
+        self.assertIsNone(self.snapshot("aggregate_ok")["gate"], "a word of the name, never a fragment of one")
+
+    def test_runs_that_are_not_0_or_1_are_not_a_gate(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(collector.detect_gate_metric({"eligible": {}}, [{"metrics": {"eligible": {"mean": 1.0, "runs": [1.0, 1.0]}}}]), "eligible")
+            self.assertIsNone(collector.detect_gate_metric({"eligible": {}}, [{"metrics": {"eligible": {"mean": 0.5, "runs": [0.5]}}}]))
+
+    def test_the_flag_names_another_gate_or_turns_it_off(self) -> None:
+        self.assertEqual(self.snapshot("eligible", "gate_ok", gate_metric="gate_ok")["gate"]["metric"], "gate_ok")
+        self.assertIsNone(self.snapshot("eligible", gate_metric="none")["gate"])
+
+
+
+
+class GateEdgeTests(unittest.TestCase):
+    def test_a_gate_mean_below_1_fails_the_gate(self) -> None:
+        payloads = GateMetricTests.payloads()
+        for m in payloads["metrics"]:
+            if m["metricName"] == "gate_ok" and m["observationGroupId"] == "obs-2":
+                m["mean"] = 0.75   # three of four runs passed: still a failure
+        snap = collector.build_snapshot(payloads, collected_at="2026-09-02T00:00:00+00:00", gate_metric="gate_ok")
+        self.assertEqual(snap["gate"]["failed"], ["v2"])
+
+    def test_a_trade_off_needs_two_compared_versions(self) -> None:
+        defs = {"a": {"kind": "target", "higherIsBetter": True}, "b": {"kind": "target", "higherIsBetter": False},
+                "c": {"kind": "quality", "higherIsBetter": True}, "d": {"kind": "target", "higherIsBetter": None}}
+        both = {"vsBaseline": {"improvementPct": 1.0}}
+        usable = [{"metrics": {"a": both, "b": both, "c": both, "d": both}}, {"metrics": {"a": both, "c": both, "d": both}}]
+        self.assertEqual(collector.drawable_tradeoff(defs, usable), ["a"])
+
+
+class DirectionCheckLinesTests(unittest.TestCase):
+    def test_best_lines_carry_the_direction_checks_on_their_own(self) -> None:
+        defs = {"simulation_fps": {"key": "simulation_fps", "kind": "target", "higherIsBetter": False, "platformUnit": "fps",
+                                   "unit": "fps", "source": "worker"}}
+        lines = collector.best_lines(defs, [{"version": 1, "label": "v1", "metrics": {"simulation_fps": {"mean": 1.0, "pctBetter": 5.0}}}],
+                                     {"simulation_fps": {"raw": {"version": 1, "label": "v1", "pctBetter": 5.0}}}, None)
+        self.assertEqual(lines["checks"], ["simulation_fps is set as lower-is-better on this project; check Settings > Metrics."])
+        self.assertTrue(lines["lede"].endswith(lines["checks"][0]))
+
+    def test_the_snapshot_carries_them_on_their_own(self) -> None:
+        payloads = collector.load_from_dir(str(FIXTURES))
+        for m in payloads["comparison"]["metrics"]:
+            if m["name"] == "latency_ms":
+                m["unit"] = "fps"   # stored lower-is-better, but a rate's unit says higher
+        snap = collector.build_snapshot(payloads, collected_at="2026-09-02T00:00:00+00:00")
+        self.assertEqual(snap["directionChecks"], ["latency_ms is set as lower-is-better on this project; check Settings > Metrics."])
+
+
 class SteeringTests(unittest.TestCase):
     TASK = "Make the kernel faster."
     VERSIONS = [
