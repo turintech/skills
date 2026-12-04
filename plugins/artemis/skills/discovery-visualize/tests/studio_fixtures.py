@@ -7,7 +7,6 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,7 +117,7 @@ def dump(html: str, dataset: str, session: int = 0, after: str = "", width: int 
     """The rendered DOM of one view, at a window width, with every rail view shown when asked."""
     start = json.dumps({"dataset": dataset, "session": session, **({"more": True} if more else {})})
     page = html.replace("<!doctype html>\n", f"<!doctype html>\n<script>window.__STUDIO_START={start}</script>", 1) + after
-    with tempfile.TemporaryDirectory() as tmp:
+    with check_report.chrome_tmp() as tmp:
         path = Path(tmp) / "view.html"
         path.write_text(page, encoding="utf-8")
         return subprocess.run([CHROME, "--headless=new", "--force-prefers-reduced-motion", "--disable-gpu", "--no-sandbox", f"--user-data-dir={Path(tmp) / 'profile'}",
@@ -158,7 +157,7 @@ def probed(html: str, dataset: str, js: str, act: str = "", phone: bool = False,
         start = json.dumps({"dataset": dataset, "session": kw.pop("session", 0), **({"more": True} if kw.pop("more", True) else {})})
         inner = html.replace("<!doctype html>\n", f"<!doctype html>\n<script>window.__STUDIO_START={start}</script>", 1) + script
         outer = '<!doctype html><body style="margin:0"><iframe id="f" style="width:390px;height:900px;border:0"></iframe><script>document.getElementById("f").srcdoc = ' + json.dumps(inner).replace("</", "<\\/") + ';</script>'
-        with tempfile.TemporaryDirectory() as tmp:
+        with check_report.chrome_tmp() as tmp:
             path = Path(tmp) / "phone.html"
             path.write_text(outer, encoding="utf-8")
             out = subprocess.run([CHROME, "--headless=new", "--force-prefers-reduced-motion", "--disable-gpu", "--no-sandbox", f"--user-data-dir={Path(tmp) / 'profile'}",
