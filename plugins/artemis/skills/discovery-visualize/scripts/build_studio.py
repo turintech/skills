@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Build the interactive chart studio: one page from one or more collector snapshots, the data inlined. It loads its
-pinned chart libraries (React, Recharts, htm) from cdnjs and unpkg, so it needs the network to draw.
+"""Build the interactive chart studio: one page from one or more collector snapshots, the data inlined. It carries its
+pinned chart libraries (React, Recharts, htm) inline from assets/vendor, with their licences, and the system's sans
+font, so it makes no network request at all and draws in a sandboxed frame. With --cdn it loads the libraries from
+cdnjs and unpkg and the Archivo font from Google Fonts instead, a smaller page that needs the network to draw.
 
 Stdlib only. Each --snapshot is a run snapshot (`collect_discovery.py --run-id`) or a project snapshot
 (`--project`), whose runs become that dataset's Discovery sessions, oldest first. The page draws only
@@ -8,6 +10,10 @@ what the snapshots hold: falcon's verdicts and intervals, never a statistic of i
 
     python3 build_studio.py --snapshot snap.json --output studio.html
     python3 build_studio.py --snapshot project.json --label "Build time" --failed 1:2:3,4 --output studio.html
+    python3 build_studio.py --snapshot snap.json --no-downloads --output studio.html
+
+--no-downloads leaves out the Download menus and Download PDF, for a host that shows the page in a frame
+that blocks downloads.
 
 --failed N:SESSION:VERSIONS marks versions that failed a check of the user's own, outside the snapshot
 (for example an output-correctness check), in snapshot N (1-based), session SESSION. They stay drawn,
@@ -19,6 +25,8 @@ the runs that remain, oldest first: the session number the page shows. A run sna
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import math
 import re
@@ -30,6 +38,16 @@ from collect_discovery import SCHEMA_VERSION
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "assets" / "chart-studio.html"
 CORE = ROOT / "assets" / "studio-core.js"  # the page's pure logic, inlined at /*__STUDIO_CORE__*/; the tests run it in node
+VENDOR = ROOT / "assets" / "vendor"  # the template's pinned libraries, byte for byte, and their licences
+NOTICES = VENDOR / "THIRD_PARTY_NOTICES.md"
+NOTICES_TAG = '<script type="text/plain" id="third-party-notices">'
+SANS = "  --sans: Archivo, ui-sans-serif, system-ui, sans-serif;\n"
+SYSTEM_SANS = '  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;\n'
+CLOSES_SCRIPT = re.compile(r"</script|<!--", re.I)  # either would end or upset an inline script early
+PINNED = re.compile(r'<script src="(https://[^"]+)" integrity="(sha384-[A-Za-z0-9+/=]+)" crossorigin="anonymous"></script>')
+FONT_LINKS = ('<link rel="preconnect" href="https://fonts.googleapis.com">\n',
+              '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&display=swap">\n')
+VIEWPORT = '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
 # SCHEMA_VERSION is the collector's, so a schema bump moves both.
 
 
@@ -258,8 +276,56 @@ def tradeoff_axes(spec: str, datasets: list[dict]) -> dict:
     return {"x": keys[0], "y": keys[1]}
 
 
+def sri(data: bytes) -> str:
+    return "sha384-" + base64.b64encode(hashlib.sha384(data).digest()).decode("ascii")
+
+
+def pinned_libraries(html: str | None = None) -> list[tuple[str, str, Path]]:
+    """The template's CDN scripts in load order, as (url, integrity, its vendored copy)."""
+    text = TEMPLATE.read_text(encoding="utf-8") if html is None else html
+    return [(m.group(1), m.group(2), VENDOR / m.group(1).rsplit("/", 1)[1]) for m in PINNED.finditer(text)]
+
+
+def self_contained(html: str) -> str:
+    """The page with its libraries inlined from assets/vendor, each checked against the template's pinned hash, and no web
+    fonts: it makes no network request. Text and exports use the reader's own sans font."""
+    libs = pinned_libraries(html)
+    if not libs:
+        raise ValueError("the template pins no chart libraries to inline")
+    notices = NOTICES.read_text(encoding="utf-8")
+    if CLOSES_SCRIPT.search(notices):
+        raise ValueError("assets/vendor/THIRD_PARTY_NOTICES.md contains </script or <!--, so it cannot be inlined")
+    for url, integrity, path in libs:
+        try:
+            body = path.read_bytes()
+        except OSError:
+            raise ValueError(f"assets/vendor/{path.name} is missing; it is the vendored copy of {url}") from None
+        if sri(body) != integrity:
+            raise ValueError(f"assets/vendor/{path.name} does not match the template's pinned {integrity}; replace it with the file at {url}")
+        if CLOSES_SCRIPT.search(body.decode("utf-8")):
+            raise ValueError(f"assets/vendor/{path.name} contains </script or <!--, so it cannot be inlined; load it with --cdn")
+        tag = f'<script src="{url}" integrity="{integrity}" crossorigin="anonymous"></script>'
+        html = html.replace(tag, f'<script data-vendor="{path.name}" data-integrity="{integrity}">\n{body.decode("utf-8")}\n</script>', 1)
+    # The libraries' licences travel with them: the notices go in as plain text, just before the first library.
+    first = html.index('<script data-vendor="')
+    html = html[:first] + NOTICES_TAG + "\n" + notices.rstrip("\n") + "\n</script>\n" + html[first:]
+    if html.count(SANS) != 1:
+        raise ValueError("the template's --sans font stack must appear exactly once")
+    html = html.replace(SANS, SYSTEM_SANS, 1)
+    for link in FONT_LINKS:
+        if html.count(link) != 1:
+            raise ValueError(f"the template's font link must appear exactly once: {link.strip()}")
+        html = html.replace(link, "", 1)
+    if re.search(r"<script\b[^>]*\bsrc\s*=|<link\b", html, re.I):  # a tag the patterns above did not match, say with its attributes reordered
+        raise ValueError("the template still loads a script or link from the network after inlining; match it in PINNED or FONT_LINKS")
+    start, end = html.find("var fontFor = {};"), html.find("function withFonts(")
+    if not 0 <= start < end:
+        raise ValueError("the template's export font loader is not where the builder expects (fontFor before withFonts)")
+    return html[:start] + 'function exportFonts() { return Promise.resolve(""); }  // a self-contained page fetches no fonts\n' + html[end:]
+
+
 def build(snapshots: list[dict], labels: list[str] | None = None, failed: list[str] | None = None, title: str = "Discovery chart studio",
-          only: str | None = None, tradeoff: str | None = None) -> str:
+          only: str | None = None, tradeoff: str | None = None, offline: bool = False, downloads: bool = True) -> str:
     labels = labels or []
     if only is not None and only not in CARDS:
         raise ValueError(f"--only must be one of {', '.join(CARDS)}, not {only!r}")
@@ -296,6 +362,14 @@ def build(snapshots: list[dict], labels: list[str] | None = None, failed: list[s
         raise ValueError(f"the snapshot's {non_finite(payload)} is NaN or Infinity, which the page cannot read; collect it again with this "
                          "collect_discovery.py, which writes them as null") from None
     html = TEMPLATE.read_text(encoding="utf-8")
+    # Marked and inlined before any data goes in, so nothing in a snapshot can be mistaken for the template's own text.
+    marks = (["self-contained"] if offline else []) + ([] if downloads else ["no-downloads"])
+    if marks:  # the page reads these to leave out its downloads; check_report.py reads them to hold the page to no requests
+        if html.count(VIEWPORT) != 1:
+            raise ValueError("the template's viewport meta must appear exactly once")
+        html = html.replace(VIEWPORT, VIEWPORT + f'<meta name="studio-build" content="{" ".join(marks)}">\n', 1)
+    if offline:
+        html = self_contained(html)
     if html.count("/*__STUDIO_CORE__*/") != 1:
         raise ValueError("template placeholder /*__STUDIO_CORE__*/ must appear exactly once")
     html = html.replace("/*__STUDIO_CORE__*/", CORE.read_text(encoding="utf-8").rstrip("\n"), 1)
@@ -314,6 +388,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--title", default="Discovery chart studio", help="Browser tab title")
     parser.add_argument("--only", choices=CARDS, help="Draw this one chart, as the studio draws it, with no other cards and no switcher but Theme")
     parser.add_argument("--tradeoff", help="X,Y metric keys the trade-off card opens on, e.g. model_size_mb,pooled_wer_ratio_vs_q8")
+    parser.add_argument("--cdn", dest="offline", action="store_false",
+                        help="Load the chart libraries from cdnjs and unpkg and Archivo from Google Fonts: about 0.7 MB smaller, but it needs the network")
+    parser.add_argument("--no-downloads", dest="downloads", action="store_false", help="Leave out the Download menus and Download PDF")
     parser.add_argument("--output", required=True, help="Where to write the HTML")
     args = parser.parse_args(argv)
     try:
@@ -325,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError(f"{path} is not JSON ({error}); give a collector snapshot") from None
             except UnicodeDecodeError as error:
                 raise ValueError(f"{path} is not UTF-8 text ({error}); give a collector snapshot") from None
-        html = build(snapshots, args.label, args.failed, args.title, args.only, args.tradeoff)
+        html = build(snapshots, args.label, args.failed, args.title, args.only, args.tradeoff, args.offline, args.downloads)
         Path(args.output).write_text(html, encoding="utf-8")
     except (OSError, ValueError) as error:
         print(f"build_studio.py: {error}", file=sys.stderr)

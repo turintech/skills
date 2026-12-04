@@ -5,7 +5,7 @@ Publish a **self-contained HTML** discovery report as a Claude Code Artifact.
 ## Build
 
 1. Build with the kit ([report-kit.md](report-kit.md)): a page script, `build_report.py`, the built page's path to the user, then `check_report.py` (if it can't run, say so in one line and carry on). Write files in a temporary directory outside the project unless the user asked to keep them.
-2. The built page is one self-contained file: kit, styles and snapshot inlined, no npm, no backend, no CDN. The chart studio is the exception: its data is inlined, but it loads its pinned chart libraries from cdnjs and unpkg, so it needs the network.
+2. The built page is one self-contained file: kit, styles and snapshot inlined, no npm, no backend, no CDN. The chart studio is one file too: its data, its pinned chart libraries and their licences are inlined (unless built with `--cdn`).
 3. Follow [report-design.md](report-design.md): the story, the page anatomy, the figures, and the visual standard. For a chart the kit does not have, draw SVG with `ArtemisReport.s` in the same style.
 
 ## Page

@@ -24,13 +24,20 @@ Versions, Metrics and Download pop-ups are not walked), at desktop width and aga
 - axes: WRONG BETTER CORNER, WRONG AXIS DIRECTION, AXIS WITHOUT A TITLE;
 - wording: MISSING BEST RULE ("Best = ..."), MISSING BEST NOTE (a metric whose own best is not named with its
   version), MISSING DIRECTION CHECK, NO BEST LINES, EMPTY BULLET, MISSING CORRECTNESS MARK, MISSING LEFT-OUT RUN, MISSING NON-FINITE NOTE;
-- requests: LIVE FETCH, any request other than the chart libraries' pinned script URLs and, for PNG and SVG
-  downloads, Google Fonts.
-The studio is set in Archivo (the Artemis UI's face) with tabular figures, no monospace.
+- requests: LIVE FETCH, see below.
+The studio uses tabular figures, no monospace: the system's sans, or Archivo (the Artemis UI's face) when built with --cdn.
 
     python3 check_report.py --studio --shots DIR studio.html
 
 --shots DIR also saves studio-desktop.png and studio-phone.png there; a shot Chrome does not write fails (SHOT).
+
+A studio page, built self-contained by default, may fetch nothing at all: its inlined libraries must be the pinned files
+byte for byte, with assets/vendor/THIRD_PARTY_NOTICES.md beside them word for word (VENDORED NOTICES), its links may go
+only to the snapshot's own Artemis (`webOrigin`), no URL written in it may name a server but that Artemis (the exact SVG,
+XHTML, XLink and XMLNS namespace names aside), what it loads may only be inline data where a host allows it (images, CSS), and it uses no
+network call or navigation. In Chrome it is drawn under a host's Content-Security-Policy (HOST_CSP) and fails on anything
+the policy blocks. A page built with --cdn may fetch only the chart libraries' pinned script URLs and, for PNG and SVG
+downloads, Google Fonts.
 """
 
 from __future__ import annotations
@@ -46,7 +53,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from build_studio import IDENTIFIERS  # names the page matches on keep their dashes, as the builder leaves them
+from build_studio import IDENTIFIERS, NOTICES, NOTICES_TAG, pinned_libraries, sri  # IDENTIFIERS: names the page matches on keep their dashes
 
 # Browser globals that a top-level `const`/`let` cannot redeclare; doing so stops the whole script.
 RESERVED = ("top", "name", "parent", "status", "length", "origin", "self", "frames", "history", "location")
@@ -126,12 +133,21 @@ var whenDrawn = function (go) { var t0 = Date.now(); (function poll() { if (!win
   var asked = window.__STUDIO_START, drew = window.STUDIO_VIEW_DRAWN;
   if (asked && !drew) say('WRONG VIEW: the page did not report the view it drew');
   if (asked && drew && (asked.dataset !== drew.dataset || (asked.session || 0) !== drew.session)) say('WRONG VIEW: asked ' + asked.dataset + ' s' + ((asked.session || 0) + 1) + ', drew ' + drew.dataset + ' s' + (drew.session + 1));
-  // Every resource the page loaded, however it asked: only the template's pinned chart libraries and the fonts.
-  var pinned = __STUDIO_SCRIPTS__;
+  // Every resource the page loaded, however it asked. A self-contained page (the default build) loads nothing at all, and links only to the Artemis it came from (each snapshot's webOrigin).
+  var offline = !!document.querySelector('meta[name="studio-build"][content~="self-contained"]');
+  var pinned = offline ? [] : __STUDIO_SCRIPTS__, allowed = offline ? /^(data:|blob:)/ : /^(data:|blob:|https:\\/\\/(fonts\\.googleapis\\.com|fonts\\.gstatic\\.com)\\/)/;
+  var origins = [];
+  try { (function walk(v) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') Object.keys(v).forEach(function (k) { if (k === 'webOrigin' && typeof v[k] === 'string') origins.push(v[k].replace(/\\/$/, '')); else walk(v[k]); }); })(JSON.parse(document.getElementById('studio-data').textContent)); } catch (e) {}
   var loaded = {}, resources = function (when) {  // every resource the page has loaded so far, each named once
+    var tail = when ? ' (after ' + when + ')' : '';
     (performance.getEntriesByType('resource') || []).forEach(function (r) {
       if (loaded[r.name]) return; loaded[r.name] = 1;
-      if (pinned.indexOf(r.name) < 0 && !/^(data:|blob:|https:\\/\\/(fonts\\.googleapis\\.com|fonts\\.gstatic\\.com)\\/)/.test(r.name)) say('LIVE FETCH: loaded ' + r.name.slice(0, 80) + (when ? ' (after ' + when + ')' : ''));
+      if (pinned.indexOf(r.name) < 0 && !allowed.test(r.name)) say('LIVE FETCH: loaded ' + r.name.slice(0, 80) + tail);
+    });
+    (window.__AR_CSP || []).forEach(function (m) { if (loaded[m]) return; loaded[m] = 1; say(m + tail); });  // what the host's CSP blocked
+    if (offline) [].forEach.call(document.querySelectorAll('a[href]'), function (a) {
+      var u = a.href; if (loaded['a ' + u]) return; loaded['a ' + u] = 1;
+      if (!origins.some(function (o) { return u === o || u.indexOf(o + '/') === 0; })) say('EXTERNAL LINK: ' + u.slice(0, 80) + tail);
     });
   };
   resources('');
@@ -427,6 +443,166 @@ STUDIO_SCRIPTS = (
 )
 
 
+# A self-contained page (build_studio.py without --cdn): it must load nothing, and link only to its own Artemis.
+SELF_CONTAINED = re.compile(r'<meta name="studio-build" content="[^"]*\bself-contained\b')
+VENDORED = re.compile(r'<script data-vendor="([^"]+)" data-integrity="([^"]+)">\n(.*?)\n</script>', re.S)
+# What a self-contained page may name: its own inline data, a blob it made, or a fragment of itself. A link may also go to the
+# snapshot's own Artemis. Anything else (absolute, protocol-relative or relative, which resolves against whatever hosts the
+# page) would load from a server. Only literal values are read here; one built at run time is the Chrome check's (the host's CSP).
+_SELF = re.compile(r"\s*(?:#|$)")  # a fragment of the page itself
+_INLINE = re.compile(r"\s*(?:data:|blob:|#|$)", re.I)  # also inline data: only where HOST_CSP allows it (images, fonts)
+# What a page loads as an image: HOST_CSP's img-src lets data: and blob: through; a data: frame, script, link or video it blocks.
+IMAGE_ATTRS = {("img", "src"), ("img", "srcset"), ("img", "lowsrc"), ("source", "srcset"), ("input", "src"), ("image", "href"),
+               ("image", "xlink:href"), ("feimage", "href"), ("feimage", "xlink:href"), ("video", "poster"), ("body", "background"),
+               ("table", "background"), ("td", "background"), ("th", "background")}
+# The safety net: any absolute or protocol-relative URL written anywhere in the page (outside the vendored libraries and
+# the data). Only the exact SVG, XHTML, XLink and XMLNS namespace names, which load nothing, and the run's own Artemis pass.
+ABSOLUTE_URL = re.compile(r"""\b(?:https?|wss?|ftp):\/\/[^\s"'`<>)\\]+""", re.I)
+RELATIVE_HOST = re.compile(r"""["'`(=]\s*(//[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s"'`<>)\\]*)""", re.I)
+NAMESPACES = {"http://www.w3.org/2000/svg", "http://www.w3.org/1999/xhtml", "http://www.w3.org/1999/xlink", "http://www.w3.org/2000/xmlns/"}
+# SVG attributes that take a CSS url(), as fill="url(#gradient)": only a fragment of the page itself may be named there.
+SVG_PAINT = re.compile(r"""(?<![\w-])(fill|stroke|filter|mask|clip-path|marker|marker-start|marker-mid|marker-end)\s*=\s*("[^"]*"|'[^']*')""", re.I)
+_TAGS = ("a|area|link|base|meta|script|img|iframe|frame|embed|object|source|track|video|audio|input|form|button|body|table|td|th|"
+         "image|use|feimage|svg|picture|portal")
+TAG = re.compile(r"<(" + _TAGS + r")(?=[\s/>])((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>", re.I)
+ATTR = re.compile(r"""([\w:-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)""")
+LOADS = {"src", "srcset", "imagesrcset", "poster", "data", "action", "formaction", "background", "ping", "xlink:href", "manifest", "lowsrc"}
+_Q = r"""(?P<q>["'`])(?P<v>.*?)(?<!\\)(?P=q)"""  # a quoted literal, named so it nests in any pattern
+PROPERTY = re.compile(r"\.\s*(src|srcset|href|data|action|poster|background|ping)\s*=(?!=)\s*" + _Q, re.I)
+SET_ATTRIBUTE = re.compile(r"""setAttribute(?:NS)?\s*\(\s*(?:[^,()]+,\s*)?["']([\w:-]+)["']\s*,\s*""" + _Q, re.I)
+NETWORK_API = re.compile(r"\b(?:fetch|importScripts|sendBeacon)\s*\(|\b(?:XMLHttpRequest|WebSocket|WebTransport|EventSource|SharedWorker|Worker|"
+                         r"RTCPeerConnection|webkitRTCPeerConnection)\s*\(|\bimport\s*\(|^\s*import\b[^;\n]*?\bfrom\s*[\"']|^\s*import\s*[\"']", re.I | re.M)
+NAVIGATION = re.compile(r"\blocation\s*(?:\.\s*(?:href\s*=(?!=)|assign\s*\(|replace\s*\()|=(?!=))|\b(?:window|self|top|parent)\s*\.\s*open\s*\(", re.I)
+STYLE = re.compile(r"""<style\b[^>]*>(.*?)</style>|\sstyle\s*=\s*("[^"]*"|'[^']*')""", re.I | re.S)
+CSS_URL = re.compile(r"""url\(\s*(["']?)(.*?)\1\s*\)""", re.I)
+IMAGE_SET = re.compile(r"image-set\(([^)]*)\)", re.I)
+CSS_IMPORT = re.compile(r"@import\b", re.I)
+
+
+def _built(raw: str) -> bool:
+    """A value the page fills in when it runs: a whole htm ${...}, or a string that a + joins inside its quotes, as in
+    '<img src="' + u + '">'. A literal with a + or a ${...} in it ("?q=a+", "https://e.com/${x}") is still read."""
+    quoted = raw[:1] in "\"'`" and raw[-1:] == raw[:1] and len(raw) > 1
+    inner = raw[1:-1] if quoted else raw
+    return (not quoted and inner.lstrip().startswith("${")) or bool(re.search(r"""["'`]\s*\+|\+\s*["'`]""", inner))
+
+
+def _value(raw: str) -> str:
+    """An attribute or string value as the browser reads it: quotes off, character references decoded."""
+    return html_lib.unescape(raw.strip("\"'`")).strip()
+
+
+def _srcset_urls(value: str) -> list[str]:
+    """Every candidate's URL in a srcset (each candidate's descriptor, such as 2x or 480w, left out)."""
+    return [t.rstrip(",") for t in value.split() if not re.fullmatch(r"\d+(?:\.\d+)?[wxh],?", t)]
+
+
+def offline_checks(page: str, origins: set[str]) -> list[str]:
+    """What in a self-contained page, outside its vendored libraries and data, would load from a server or leave the run's Artemis."""
+    problems: list[str] = []
+    ours = lambda url: any(url == o or url.startswith(o + "/") for o in origins)  # noqa: E731
+    def loads(url: str, what: str, image: bool = False) -> None:
+        if not (_INLINE if image else _SELF).match(url):
+            problems.append(f"NETWORK: {what} at {url[:80]}; a self-contained page loads nothing"
+                            + ("" if image or not _INLINE.match(url) else " (the host's policy allows inline data for images only)"))
+    def links(url: str, what: str) -> None:  # a click, not a load: inline data (a download) and the run's own Artemis pass
+        if not _INLINE.match(url) and not ours(url):
+            problems.append(f"EXTERNAL LINK: {what} to {url[:80]}; a self-contained page links only to its own Artemis")
+    for tag in TAG.finditer(page):
+        name, attrs = tag.group(1).lower(), {a.group(1).lower(): _value(a.group(2)) for a in ATTR.finditer(tag.group(2)) if not _built(a.group(2))}
+        if name == "meta" and attrs.get("http-equiv", "").lower() == "refresh":
+            problems.append("NETWORK: a meta refresh; a self-contained page never moves itself")
+        if name == "base" and "href" in attrs:
+            problems.append(f"NETWORK: a <base href> at {attrs['href'][:80]}; a self-contained page sets no base")
+        for attr, url in attrs.items():
+            image = (name, attr) in IMAGE_ATTRS
+            if attr == "srcdoc":  # a page inside the page, held to the same rules
+                problems += [f"{p} (inside a <{name}> srcdoc)" for p in offline_checks(url, origins)]
+            elif attr in ("srcset", "imagesrcset"):
+                for u in _srcset_urls(url):
+                    loads(u, f"a <{name}> {attr}", image)
+            elif attr in LOADS or (attr in ("href", "xlink:href") and name not in ("a", "area")):
+                loads(url, f"a <{name}> {attr}", image)
+            elif attr == "href":
+                links(url, f"a <{name}> href")
+    for m in PROPERTY.finditer(page):  # the element is unknown here: inline data passes, as for an image
+        if not _built(m.group("q") + m.group("v") + m.group("q")):
+            url = _value(m.group("v"))
+            (links if m.group(1).lower() == "href" else lambda u, w: loads(u, w, True))(url, f"a .{m.group(1)} set in script")
+    for m in SET_ATTRIBUTE.finditer(page):
+        attr, url = m.group(1).lower(), _value(m.group("v"))
+        if not _built(m.group("q") + m.group("v") + m.group("q")) and (attr in LOADS or attr == "href"):
+            (links if attr == "href" else lambda u, w: loads(u, w, True))(url, f"a {attr} set in script")
+    problems += [f"NETWORK: {m.group(0).strip()[:40]}; a self-contained page uses no network call" for m in NETWORK_API.finditer(page)]
+    problems += [f"NETWORK: {m.group(0).strip()[:40]}; a self-contained page never navigates" for m in NAVIGATION.finditer(page)]
+    for css in (html_lib.unescape(m.group(1) or m.group(2) or "") for m in STYLE.finditer(page)):  # CSS only where CSS is read
+        for m in CSS_URL.finditer(css):
+            loads(_value(m.group(2)), "a CSS url()", True)
+        for m in IMAGE_SET.finditer(css):
+            for q in re.finditer(r"""(["'])(.*?)\1""", m.group(1)):
+                loads(_value(q.group(2)), "a CSS image-set()", True)
+        problems += ["NETWORK: a CSS @import; a self-contained page loads nothing" for _ in CSS_IMPORT.finditer(css)]
+    for m in SVG_PAINT.finditer(page):
+        if not _built(m.group(2)):
+            for u in CSS_URL.finditer(html_lib.unescape(m.group(2)[1:-1])):
+                loads(_value(u.group(2)), f"an SVG {m.group(1).lower()} url()")
+    text = html_lib.unescape(page)  # the safety net, over the page as written and as its character references read
+    named = " ".join(problems)
+    for url in [m.group(0) for m in ABSOLUTE_URL.finditer(text)] + [m.group(1) for m in RELATIVE_HOST.finditer(text)]:
+        if url not in NAMESPACES and not ours(url) and url[:80] not in named:
+            problems.append(f"NETWORK: a URL written in the page, {url[:80]}; a self-contained page names no server but its own Artemis")
+            named += " " + url[:80]
+    return problems
+
+
+NOTICE_BLOCK = re.compile(re.escape(NOTICES_TAG) + r"\n(.*?)\n</script>\n?", re.S)
+
+
+def without_vendored(page: str) -> tuple[str, list[str]]:
+    """The page without its inlined libraries and their licence notices, and a problem for each library that is not byte
+    for byte a pinned one, or notices that are missing or not the vendored file's text."""
+    pinned = [integrity for _, integrity, _ in pinned_libraries()]
+    found = VENDORED.findall(page)
+    problems = [f"VENDORED SCRIPT: {name} is not the template's pinned copy; rebuild with build_studio.py (without --cdn)"
+                for name, integrity, body in found if integrity not in pinned or sri(body.encode("utf-8")) != integrity]
+    if [integrity for _, integrity, _ in found] != pinned:  # all of them, once each, in the template's order (React before Recharts)
+        problems.append(f"VENDORED SCRIPT: the inline libraries ({', '.join(n for n, _, _ in found) or 'none'}) are not the template's "
+                        f"{len(pinned)} pinned ones in order; rebuild with build_studio.py (without --cdn)")
+    notices = NOTICE_BLOCK.findall(page)
+    if notices != [NOTICES.read_text(encoding="utf-8").rstrip("\n")]:
+        problems.append("VENDORED NOTICES: the page must carry assets/vendor/THIRD_PARTY_NOTICES.md once, word for word, beside the "
+                        "inline libraries; rebuild with build_studio.py")
+    return NOTICE_BLOCK.sub("", VENDORED.sub("", page)), problems
+
+
+def web_origins(raw: str) -> set[str]:
+    """Every snapshot's webOrigin in the embedded data: the Artemis a self-contained page may link to."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return set()  # NO DATA says why
+    found: set[str] = set()
+    def walk(value):
+        items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else []
+        for k, v in items:
+            if k == "webOrigin" and isinstance(v, str):
+                if re.fullmatch(r"https://[^/\s]+", v.rstrip("/")):  # a bare https origin, as the collector stores it; anything else names nothing
+                    found.add(v.rstrip("/"))
+            else:
+                walk(v)
+    walk(data)
+    return found
+
+
+
+# The policy a host frames an agent's page with: inline script and style, data: and blob: images, data: fonts, and nothing
+# else. A self-contained page is drawn under it, and anything it blocks, however the page asked, fails the check.
+HOST_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:"
+CSP_TRAP = (f'<meta http-equiv="Content-Security-Policy" content="{HOST_CSP}">'
+            '<script>window.__AR_CSP=[];document.addEventListener("securitypolicyviolation",function(e){'
+            'window.__AR_CSP.push("CSP: the host would block "+e.effectiveDirective+" "+String(e.blockedURI).slice(0,80))});</script>')
+
+
 def studio_probe() -> str:
     return STUDIO_PROBE.replace("__STUDIO_SCRIPTS__", json.dumps(list(STUDIO_SCRIPTS)))
 
@@ -435,7 +611,11 @@ def studio_static_checks(html: str) -> list[str]:
     # A dash in the collected data (an AI-written experiment title, say) is named by its field; the builder swaps them.
     data = re.search(r'(<script type="application/json" id="studio-data">)(.*?)(</script>)', html, re.S)
     page = html[:data.start(2)] + html[data.end(2):] if data else html
-    problems = [p for p in static_checks(page) if not p.startswith("LIVE FETCH")]
+    problems = []
+    if SELF_CONTAINED.search(html):
+        page, vendored = without_vendored(page)  # checked by their pinned hash, not by what they contain
+        problems += vendored + offline_checks(page, web_origins(data.group(2) if data else ""))
+    problems += [p for p in static_checks(page) if not p.startswith("LIVE FETCH")]
     if data and dashed_text(data.group(2)):
         problems.append(f"DASH IN DATA: an en or em dash in {dashed_text(data.group(2))}; rebuild with build_studio.py, which swaps them")
     if "XMLHttpRequest" in page:  # the template, not the collected data: a run about fetch() is not a fetch
@@ -594,7 +774,7 @@ def studio_render_checks(html: str, chrome: str) -> list[str]:
         # "more": draw every rail view at once, so every card is checked.
         start = json.dumps({"dataset": dataset, "session": session, "more": True}).replace("<", "\\u003c")
         view = json.dumps(f"{dataset}, session {session + 1}").replace("<", "\\u003c")
-        before = f"<script>window.__STUDIO_START={start};window.__STUDIO_VIEW={view};</script>"
+        before = (CSP_TRAP if SELF_CONTAINED.search(html) else "") + f"<script>window.__STUDIO_START={start};window.__STUDIO_VIEW={view};</script>"
         problems += render_checks(html, chrome, before, studio_probe(), STUDIO_BUDGET)
         problems += phone_checks(html, chrome, before)
     return problems
