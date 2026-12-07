@@ -160,6 +160,8 @@ You, the coding agent, run the Scan yourself: read the code against the Rules an
 
 Then give the user the board link with how many Issues you filed, which you updated and what was reopened or skipped (§4).
 
+**Stopping early:** finish it with the Issues found so far and tell the user the Scan was partial; `scans cancel` doesn't work on it. If a Scan with your own agent from an earlier session is still `in_progress`, close it with `scans finish <scan-id> --project <p>` and no `--issues-file`, then scan again in a new one.
+
 ## 3. Check it found something
 
 `done` means the Scan ran, not that it found anything. `scans get` shows `issuesFound` and whether the target was met. If it found none where you expected some:
