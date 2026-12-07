@@ -137,7 +137,7 @@ You, the coding agent, run the Scan yourself: read the code against the Rules an
 5. **Scan.** Read all the code the Rules apply to, not a sample, and report only problems you checked in the code. One problem under one Rule is one Issue, however many places it appears in, the way the Artemis Scan files them.
    - Matches an open Issue (same Rule, same problem): don't file it. Add the new places to the `## Example locations` list in that Issue's description instead: read it with `issues get`, then send back the whole text with `artemis maintain issues edit <ISS-n> -p <p> --description-file desc.md`.
    - Matches an archived Issue: leave it; someone already ruled on it.
-   - Matches a done Issue: file it. Artemis reopens the done Issue if its fix merged, and otherwise skips it.
+   - Matches a done Issue: file it under that Issue's exact `name`; Artemis reopens it if its fix merged or a person closed it by hand, and otherwise skips it. If it has a `filePath`, leave it alone.
 6. **Write the findings** to a JSON file, one object per Issue. End each `llmDescription` with the places you saw the problem, under a `## Example locations` heading, one line each: ``- `path/from/root.py:12-18` — what is wrong there``. They are examples: the problem may occur elsewhere too. A problem with no place in the code (a missing config, a project-wide practice) has no list; name exactly what is missing in its `name` and description instead. `ruleId` takes a display id or UUID; `severity` is `critical`, `high`, `medium`, `low` or `info`; `sizeOfFix` and `complexityOfFix` are `small`, `medium` or `large`. Names are at most 500 characters, descriptions 50,000, and a Scan files at most 500 Issues.
 
    ```json
