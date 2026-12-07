@@ -1,11 +1,11 @@
 ---
 name: maintain
 description: Run Artemis Maintain end to end on a project. Author or import Rules, Scan the code for Issues (on Artemis or with your own coding agent), triage them, fix them with the fix agent, in Discovery or with your own coding agent, ship each fix as a branch or PR, and re-sync outdated Issues as the code moves on. Use when the user wants to scan a project for code-health Issues, set up Rules, triage, fix or ship Issues, or summarise, chart or graph the Maintain board by severity and lane.
-compatibility: Requires Artemis CLI 1.1.30+ (below 1.2.0) and Artemis Platform 3.1.0+.
+compatibility: Requires Artemis CLI 1.1.30+ (below 1.2.0) and Artemis Platform 3.2.0+.
 metadata:
   artemis-cli-min: "1.1.30"
   artemis-cli-max: "1.2.0"
-  artemis-platform-min: "3.1.0"
+  artemis-platform-min: "3.2.0"
 ---
 
 # Artemis Maintain
@@ -14,7 +14,7 @@ metadata:
 
 - **Problem:** Finds code-health Issues against a project's Rules, on Artemis or with your own coding agent, then triages them, fixes them and ships each fix as a branch or pull request.
 - **Must be available:** An authenticated CLI and an imported project. No runner, except for Fix in Discovery. The board chart also needs `discovery-visualize` installed beside this skill; without it, answer in text.
-- **Requirements:** `artemis --version` is at least `artemis-cli-min` (1.1.30, whose `scans start` and `scans finish` run a Scan with your own coding agent and `issues edit` takes `--description-file`, on top of 1.1.23's `discovery cancel --force`, 1.1.20's one-call Fix in Discovery, 1.1.16's `issues cancel` and 1.1.15's `scans get`, `scans cancel`, `--no-limit` and `--lane`); if it is older, load `cli-setup` first.
+- **Requirements:** `artemis --version` is at least `artemis-cli-min` (1.1.30, whose `scans start` and `scans finish` run a Scan with your own coding agent and `issues edit` takes `--description-file`, on top of 1.1.23's `discovery cancel --force`, 1.1.20's one-call Fix in Discovery, 1.1.16's `issues cancel` and 1.1.15's `scans get`, `scans cancel`, `--no-limit` and `--lane`); if it is older, load `cli-setup` first. The platform must be at least `artemis-platform-min` (3.2.0, the first that files the Issues `scans finish` sends and keeps an `issues edit --description-file`; an older one closes the Scan and drops them).
 - **Use / don't use:** Use to scan for Issues, manage Rules, triage, fix and ship Issues, or chart the board. Not for Discovery runs (load `discovery-start`) or browser walkthroughs (load `platform-tour`).
 - **Next skill:** None required. Return to `artemis` routing for other work.
 
@@ -149,10 +149,12 @@ You, the coding agent, run the Scan yourself: read the code against the Rules an
 7. **Finish the Scan**, which files the Issues and closes it in one step, all or nothing:
 
    ```bash
-   artemis maintain scans finish <scan-id> --project <p> --issues-file findings.json
+   artemis --output-format json maintain scans finish <scan-id> --project <p> --issues-file findings.json
    ```
 
    Leave out `--issues-file` when you found nothing. A Scan finishes once: if it says the Scan is already finished, none of these Issues were filed, so stop and tell the user; don't open a new Scan to send them again. The output lists any Issues it **reopened** or **skipped** (`reopened`, `skipped` in JSON), each with its reason: report them, and don't send a skipped one again.
+
+   **Check they were filed.** The CLI's "N new issues filed" counts what it sent, not what Artemis kept. Check that `issuesFound` equals the Issues you sent minus `reopened` and `skipped`. If it is lower, the deployment is likely older than Platform 3.2.0: it closed the Scan without the Issues, and would also have ignored any `issues edit --description-file` from step 5. Tell the user, and don't open a new Scan to send them again.
 
 Then give the user the board link with how many Issues you filed, which you updated and what was reopened or skipped (§4).
 
@@ -279,7 +281,7 @@ Syncs run in the background like Scans. There is no `syncs get`: match the sync 
 - [ ] Agent runs started for what the user asked, with no credits question; the user said yes before agent work they didn't ask for, `issues cancel`, `discovery cancel` and `rules delete`.
 - [ ] For Fix in Discovery, the model, versions, runner and script, Benchmark runs and AI Metrics were agreed with the user and passed as flags.
 - [ ] The Scan reached `done`, and `issuesFound` is checked, not assumed.
-- [ ] A Scan with your own coding agent read one pushed commit, ended each description with a `## Example locations` list (or none, for a problem with no place), updated matching open Issues rather than filing them again, and was finished once.
+- [ ] A Scan with your own coding agent read one pushed commit, ended each description with a `## Example locations` list (or none, for a problem with no place), updated matching open Issues rather than filing them again, and was finished once, with `issuesFound` equal to the Issues sent minus `reopened` and `skipped`.
 - [ ] Issues triaged before any fix; unrelated Issues in separate `fix` calls.
 - [ ] Waited on `fixStatus` with a bounded check, at most three runs, then checked `fix-runs` and the chat.
 - [ ] The Branch is non-empty (`changeset diff`) before `publish`/`pr`; git connection can push.
