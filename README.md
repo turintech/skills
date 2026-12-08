@@ -77,11 +77,12 @@ Skills are versioned independently of the Artemis CLI and platform. Commits use 
 
 ## Versioning
 
-Each skill declares the oldest Artemis CLI it works with, using the Agent Skills spec's fields:
+Each skill declares the oldest Artemis CLI and platform it works with, and the first CLI it has not been checked against, using the Agent Skills spec's fields:
 
-    compatibility: Requires Artemis CLI 1.1.8+ and Artemis Platform 3.1.0+.
+    compatibility: Requires Artemis CLI 1.1.8+ (below 1.2.0) and Artemis Platform 3.1.0+.
     metadata:
       artemis-cli-min: "1.1.8"
+      artemis-cli-max: "1.2.0"
       artemis-platform-min: "3.1.0"
 
-Raise `artemis-cli-min` or `artemis-platform-min` in the same commit that makes a skill depend on a newer CLI or platform feature. Run `scripts/check-skills.sh` before pushing; it requires both metadata fields and checks that the router only names skills that exist.
+`artemis-cli-max` is exclusive: on that CLI or newer, agents warn and carry on. Raise `artemis-cli-min` or `artemis-platform-min` in the same commit that makes a skill depend on a newer CLI or platform feature. Run `scripts/check-skills.sh` before pushing; it requires all three metadata fields, checks that `artemis-cli-min` is below `artemis-cli-max`, and checks that the router only names skills that exist.
