@@ -74,13 +74,15 @@ Repeated status text or repeated `propose`/`conclude` calls can be normal while 
 
 `discovery versions get` returns `changesetId`, `versionSha`, `llmRationale`, `processId`, and `observationGroupId`. Read the version's branch with `artemis changeset diff <changeset-id> --project <project-uuid>`, or in the Web UI; `versionSha` belongs to the project's platform mirror, not the local clone.
 
-Every answer about a run or version ends with clickable Web UI links to the run, to the version it reports on when there is one (the winning one, or the best one when none won) and to the run's Versions page, even when the answer is a single number. Build them from `cli-follow-along` §2's table as the start block does (newer deployments shown):
+Every answer about a run or version ends with clickable Web UI links to the run's Versions page, to the version it reports on when there is one (the winning one, or the best one when none won) and to the run, even when the answer is a single number. Build them from `cli-follow-along` §2's table as the start block does (newer deployments shown):
 
 ```text
-[Open the run](<deployment-base-url>/projects/<project-id>/discover/<run-id>)
 [Open the run's versions](<deployment-base-url>/projects/<project-id>/discover/<run-id>/versions)
 [Open the version](<deployment-base-url>/projects/<project-id>/discover/<run-id>/versions/<version-id>)
+[Open the run](<deployment-base-url>/projects/<project-id>/discover/<run-id>)
 ```
+
+Results live on the Versions tab; the run link opens the Overview tab. When the user asks for results or what a run found, lead with the Versions and version links, even while the run is still going.
 
 When the deployment's path shape isn't known, link the project (`<deployment-base-url>/projects/<project-id>`) and name the page to open: Discover, the run, its Versions tab.
 
@@ -132,7 +134,11 @@ Per version: `lifecycle` (`completed` / `generation_failed` / `scoring_failed`),
 artemis --output-format json discovery compare <run-id>
 ```
 
-This is Artemis's own verdict, the one the Web UI shows: per version and metric, the % change against the baseline, its 95% interval and a verdict (`better`, `worse`, `noise`, or `pending` when there are too few Benchmark runs), plus an overall verdict per version and the readings that would settle a `pending` one. **This is what you trust**, not the Composite score (see *Common misreads*). Report the verdicts as given; never judge noise from the spread yourself.
+This is Artemis's own verdict, the one the Web UI shows: per version and metric, the % change against the baseline, its 95% interval and a verdict (`better`, `worse`, `noise`, or `pending`), plus an overall verdict per version and the readings that would settle a `pending` one. **This is what you trust**, not the Composite score (see *Common misreads*). Report the verdicts as given; never judge noise from the spread yourself.
+
+`pending` usually means too few Benchmark runs. A metric whose `versions[].metrics[].baselineMayBeZero` is `true` (CLI 1.1.28+, also in `discovery metrics --stats` JSON; text output says the baseline "may be zero") is different: the baseline's mean may be zero, so the % change has no bound and more runs may not settle it. Say that, and don't advise rerunning. Read it from JSON.
+
+A version's metric with `improvementPct` and `verdict` both null, while the baseline row's `value` for it is 0 or within 1e-6 of it, was measured against a baseline at zero, so the change has no percentage. Report the values and say "No % change" (the Web UI's words), and don't advise rerunning.
 
 `artemis discovery metrics <run-id> --all --stats` adds the mean, spread and sample count per version and baseline as context, and without `--stats` one row per Benchmark run.
 

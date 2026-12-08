@@ -60,7 +60,7 @@ If the user is onboarding, route to `quickstart` instead of classifying further.
 | Quickstart | Take a user from any starting point to a first measured result | None yet; may begin with a repository or a project id |
 | Discovery | Generate and benchmark alternatives to improve a metric | Runner, repository commands, model, version budget |
 | Validation | Build, test, and benchmark known code without searching | Runner and repository commands |
-| Maintain | Scan, triage, fix (including Fix in Discovery), or publish code-health issues | Rules, scope, and push access when publishing; a runner and a script for Fix in Discovery |
+| Maintain | Scan, triage, fix (including Fix in Discovery), publish or chart code-health issues | Rules, scope, and push access when publishing; a runner and a script for Fix in Discovery |
 | Setup | Install or repair a CLI, runner, repository, credential, or harness | Depends on the component |
 | Inspection | Resume, monitor, diagnose, or summarize existing work | Existing project or run identifiers |
 | Visualization | Chart or report an existing discovery run | Authenticated CLI and run ID |
@@ -86,6 +86,8 @@ After creating, importing, or reporting a user-visible resource, give the user a
 
 - project: `<deployment-base-url>/projects/<project-id>`
 - anything inside a project: give the project link and name the page to open, because path shapes differ between deployments
+
+For a Discovery run's results (what it found, show me results, which versions won), give the links `discovery-inspect` names (or its fallback when the path shape isn't known): the run's Versions tab and the version it reports on. A bare run link opens the run's Overview tab, so list it after those, and give it alone only when the user asks to open the run.
 
 Use Markdown links with a short label such as `Open project` or `Open Discovery`. Keep using UUIDs for CLI commands; a link is a user handoff, not a substitute for verified identifiers.
 
