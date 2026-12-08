@@ -80,7 +80,7 @@ Steps 1 and 2 may also offer an outline **Skip to Summary**. It starts nothing, 
 
 If step 1's heading reads **How should versions be scored?**, the deployment has the older wizard and its steps differ from this table. Its outline **Start now** starts the run: click it only when the plan said the tour starts one.
 
-The page then becomes the run: **Overview**, **Experiments**, **Versions**, **Metrics**, **Setup**, **Baseline** when the run has one, and the **Discovery agent** chat, where the agent explains what it is trying. It may start collapsed: open it with **Expand panel** at the top right. Stay on Overview while the first experiments arrive.
+The page then becomes the run: **Overview**, **Experiments**, **Versions**, **Setup**, **Baseline** when the run has one, and the **Discovery agent** chat, where the agent explains what it is trying. It may start collapsed: open it with **Expand panel** at the top right. Stay on Overview while the first experiments arrive.
 
 Say one thing the page does not: mentioning a file with @ (the **+** button) is a hint to the agent about where to look, not a limit on which files change.
 
@@ -93,8 +93,7 @@ Say one thing the page does not: mentioning a file with @ (the **+** button) is 
 | Overview | **Agent notes**, the **Best version**, and **What next?** (continue, explore a direction, generate more versions). **Decide what's next** at the top scrolls here |
 | Experiments | What the agent tried, as a canvas, list or board |
 | Versions | The results. **Table**: one row per version with each metric. **Graphs**: every version against the baseline, ranked by the metric picked in its dropdown |
-| Metrics | Each metric's importance, not the results. **Save & recompute** re-scores every version: ask first |
-| Setup | The runner, script and metrics the run uses |
+| Setup | The runner, script and metrics the run uses, and each metric group's importance (its edit button). Changing importance recalculates every version: ask first |
 
 Then click a version. **Code** is its diff, **Details** has the approach, the commit, its metrics against the baseline with the change in percent, and the experiment's conclusion. **Logs** has the runs. The arrows beside the version step to the previous and next one.
 
