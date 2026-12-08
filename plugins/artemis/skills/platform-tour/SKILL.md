@@ -113,7 +113,7 @@ Three things to say while on Versions:
 | How do I get the code out? | The version's branch, **Create PR**; or on Versions, a row's menu: **Create PR**, **Download zip**, **Download Git patch** |
 | Can I rerun a version or the baseline? | Versions, a row's menu, **Run this version**; or **Run baseline** |
 | The run stopped; can it continue? | The run's header: **Continue** after a cancel, **Retry** after a failure, **Generate more versions** after it completes |
-| Where do I change what "better" means? | **Settings**, **Metrics** for direction; the run's **Metrics** tab for importance |
+| Where do I change what "better" means? | **Settings**, **Metrics** for direction; the run's **Setup** tab for importance |
 
 ## 4. When the page does not match
 
