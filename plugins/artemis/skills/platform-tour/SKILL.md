@@ -1,11 +1,11 @@
 ---
 name: platform-tour
 description: Show someone how to do a task on the Artemis platform by doing it in their Chrome while they watch, through the Web UI and without the CLI. Use only when the user asks to be shown in their browser ("show me in my browser", "use computer use", "give me a tour of the platform"), names this skill, or accepts an offer to be shown. A plain how-to question gets a terminal answer from the task skill instead.
-compatibility: Requires Artemis Platform 3.1.0+ and a browser-control tool such as Claude in Chrome. Uses no CLI.
+compatibility: Requires Artemis Platform 3.2.0+ and a browser-control tool such as Claude in Chrome. Uses no CLI.
 metadata:
   artemis-cli-min: "1.1.8"
   artemis-cli-max: "1.2.0"
-  artemis-platform-min: "3.1.0"
+  artemis-platform-min: "3.2.0"
 ---
 
 # Show how it is done in Artemis
