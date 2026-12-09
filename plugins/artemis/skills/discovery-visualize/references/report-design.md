@@ -28,11 +28,11 @@ When the prompt names no story, build the default. Do not ask first.
 
 In this order, with the kit calls from [report-kit.md](report-kit.md):
 
-1. **Title:** the finding with the % and falcon's verdict: "v5 is 10.9% faster than the baseline, a real gain". The version is the Web UI's Best (`webUiBest`, the highest Composite score). The lede is `bestLines.lede`, word for word: it says how the version was chosen, names each measured metric whose own best version is another, and flags a stored direction worth checking in Settings > Metrics. A page you write yourself carries it too; `check_report.py` fails without it. Without a Web UI Best, the collector leads with the best on the target metric and the lede says why.
+1. **Title:** the finding with the % and falcon's verdict: "v5 is 10.9% faster than the baseline, a real gain". The version is the Web UI's Best (`webUiBest`, the highest Composite score). The lede is `bestLines.lede`, word for word: it says how the version was chosen, names each measured metric whose own best version is another, and flags a stored direction worth checking in Settings > Metrics. A page you write yourself carries it too; `check_report.py` fails without it. Without a Web UI Best, the collector leads with the best on the lead metric (`bestLines.metric`, the one the Web UI's Versions graphs open on) and the lede says why.
 2. **Chips:** falcon's verdict (the strong chip only for `better`), the 95% interval, and the runs per side.
 3. **Headline:** baseline mean, then the %, then the best version's mean.
 4. **Figure 1, `baselineBest`:** per metric, two bars: the baseline and the headline version, values on the bars, Artemis's change as the badge in the panel title, and `bestLines.notes[metric]` as the panel's note, word for word.
-5. **Figure 2, `compareRuns`:** every run of the target metric's baseline and best version, the gap between the means labelled with the %; only when the collector had each reading.
+5. **Figure 2, `compareRuns`:** every run of the lead metric's (`bestLines.metric`) baseline and best version, the gap between the means labelled with the %; only when the collector had each reading.
 6. **Figure 3, `forest`:** every measured version's % change with its 95% interval, best first.
 7. **Method note** (quiet bullets): runs per version; verdicts, changes and intervals are Artemis's own (`discovery compare`), as the Web UI shows them; falcon's suggested runs when a verdict is `pending`; and, when the Experiment's conclusion disagrees with falcon's verdict, one bullet that says so.
 
