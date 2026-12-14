@@ -164,7 +164,7 @@
           "improvementPct": -10.0,
           "improvementLowPct": null,
           "improvementHighPct": null,
-          "verdict": "pending",
+          "verdict": "better",
           "recommendedReadings": null,
           "recommendedReadingsReason": "no_data",
           "spreadPct": null

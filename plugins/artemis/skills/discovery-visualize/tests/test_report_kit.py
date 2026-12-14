@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -13,10 +15,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 import build_report  # noqa: E402
 import check_report  # noqa: E402
 import collect_discovery  # noqa: E402
+from studio_fixtures import bench_snapshot, low_then_high  # noqa: E402
 
 FIXTURE = ROOT / "tests" / "fixtures" / "synthetic"
 
@@ -71,6 +75,16 @@ class KitTests(unittest.TestCase):
         self.assertIn("DASH", problems)
         self.assertIn("MONOSPACE", problems)
 
+    def test_a_spaced_fetch_fails(self) -> None:
+        html = build_report.build({"run": {"id": "r"}}, PAGE + 'fetch ("https://example.com/x");', "Title")
+        self.assertTrue(any(p.startswith("LIVE FETCH") for p in check_report.static_checks(html)))
+
+    @unittest.skipUnless(check_report.find_chrome(), "no Chrome or Chromium")
+    def test_a_request_at_run_time_fails(self) -> None:
+        html = build_report.build({"run": {"id": "r"}}, PAGE + 'new Image().src = "https://example.com/pixel.gif";', "Title")
+        problems = check_report.render_checks(html, check_report.find_chrome())
+        self.assertTrue(any(p.startswith("LIVE FETCH: loaded https://example.com/pixel.gif") for p in problems), problems)
+
     def test_default_figures_pass_static_checks(self) -> None:
         self.assertEqual(check_report.static_checks(build_report.build({}, DEFAULT_PAGE, "Title")), [])
 
@@ -108,12 +122,12 @@ class FewBarsTests(unittest.TestCase):
           var b = svg.parentElement.getBoundingClientRect(), r = svg.getBoundingClientRect();
           o.push([Math.round(r.width), Math.round(b.width), Math.round((r.left + r.width / 2) - (b.left + b.width / 2))]); });
           var d = document.createElement('pre'); d.id = '__geo'; d.textContent = JSON.stringify(o); document.body.appendChild(d); }, 800);</script>"""
-        with tempfile.TemporaryDirectory() as tmp:
+        with check_report.chrome_tmp() as tmp:
             page = Path(tmp) / "p.html"
             page.write_text(html + probe, encoding="utf-8")
             dom = subprocess.run([check_report.find_chrome(), "--headless=new", "--disable-gpu", "--no-sandbox", f"--user-data-dir={Path(tmp) / 'profile'}",
                                   "--window-size=1200,900", "--virtual-time-budget=3000", "--dump-dom", page.as_uri()],
-                                 capture_output=True, text=True, timeout=120, check=False).stdout
+                                 env=check_report.chrome_env(tmp), capture_output=True, text=True, timeout=120, check=False).stdout
         import re
         return json.loads(re.search(r'<pre id="__geo">(.*?)</pre>', dom, re.S).group(1))
 
@@ -174,6 +188,21 @@ class RecipeTests(unittest.TestCase):
             __import__("json").loads(result.stdout),
             [", a real gain", ", a real loss", ", within the noise", ", too few runs to tell yet", ""],
         )
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_headline_metric_is_the_collectors_lead_not_the_first_target(self) -> None:
+        # latency_ms is the first target, but with compile_runtime more important the Web UI opens on compile_runtime.
+        payloads = collect_discovery.load_from_dir(str(ROOT / "tests" / "fixtures" / "synthetic"))
+        for item in payloads["run"]["metricsSchema"]:
+            item["importance"] = {"m-latency": "low", "m-compile": "high"}.get(item["metricId"], item["importance"])
+        snapshot = collect_discovery.build_snapshot(payloads, collected_at="2026-09-02T00:00:00+00:00")
+        self.assertEqual(snapshot["bestLines"]["metric"], "compile_runtime")
+        self.assertEqual(next(m["key"] for m in snapshot["metrics"] if m["kind"] == "target"), "latency_ms")
+        recipe = (ROOT / "references" / "report-kit.md").read_text(encoding="utf-8")
+        line = next(row for row in recipe.splitlines() if row.startswith("const key = "))
+        script = "const S = " + json.dumps(snapshot) + ";\n" + line + "\nconsole.log(key);"
+        result = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(), "compile_runtime")
 
     def test_recipe_stops_when_there_is_no_best_version(self) -> None:
         recipe = (ROOT / "references" / "report-kit.md").read_text(encoding="utf-8")
@@ -262,29 +291,50 @@ class RecipeRenderTests(unittest.TestCase):
     @unittest.skipUnless(check_report.find_chrome(), "no Chrome or Chromium")
     def test_recipe_rings_the_winner_on_the_composite_chart(self) -> None:
         html = build_report.build(self.fixture_snapshot(True), self.recipe_page(), "Title")
-        with tempfile.TemporaryDirectory() as tmp:
+        with check_report.chrome_tmp() as tmp:
             page = Path(tmp) / "page.html"
             page.write_text(html, encoding="utf-8")
             dom = subprocess.run(
                 [check_report.find_chrome(), "--headless=new", "--disable-gpu", "--no-sandbox", f"--user-data-dir={Path(tmp) / 'profile'}",
                  "--virtual-time-budget=4000", "--dump-dom", page.as_uri()],
-                capture_output=True, text=True, timeout=120, check=False,
+                env=check_report.chrome_env(tmp), capture_output=True, text=True, timeout=120, check=False,
             ).stdout
         self.assertIn("The ring marks", dom)
         self.assertEqual(dom.count('r="10"'), 1)
 
+    # A speech-shaped run (tests/fixtures/bench/speech-shaped.json): its lead metric, rtfx, has no unit.
+    @unittest.skipUnless(check_report.find_chrome(), "no Chrome or Chromium")
+    def test_a_real_run_reads_cleanly_on_the_default_page(self) -> None:
+        snapshot = bench_snapshot()
+        html = build_report.build(snapshot, self.recipe_page(), "Title")
+        self.assertEqual(check_report.render_checks(html, check_report.find_chrome()), [])
+        text = self.page_text(html)
+        self.assertIn("rtfx (higher is better)", text)
+        self.assertNotIn("(, ", text)
+
+    @unittest.skipUnless(check_report.find_chrome(), "no Chrome or Chromium")
+    def test_a_direction_warning_missing_from_a_report_fails(self) -> None:
+        check = "latency_ms is set as higher-is-better on this project; check Settings > Metrics."
+        snapshot = self.fixture_snapshot(True)
+        snapshot["directionChecks"] = [check]  # the lede does not carry it, so the page does not either
+        problems = check_report.render_checks(build_report.build(snapshot, self.recipe_page(), "Title"), check_report.find_chrome())
+        self.assertIn("MISSING DIRECTION CHECK (keep it verbatim): " + check, problems)
+
     @staticmethod
-    def page_text(html: str) -> str:
-        with tempfile.TemporaryDirectory() as tmp:
+    def dom(html: str) -> str:
+        with check_report.chrome_tmp() as tmp:
             page = Path(tmp) / "page.html"
             page.write_text(html, encoding="utf-8")
             dom = subprocess.run(
                 [check_report.find_chrome(), "--headless=new", "--disable-gpu", "--no-sandbox", f"--user-data-dir={Path(tmp) / 'profile'}",
                  "--virtual-time-budget=4000", "--dump-dom", page.as_uri()],
-                capture_output=True, text=True, encoding="utf-8", timeout=120, check=False,
+                env=check_report.chrome_env(tmp), capture_output=True, text=True, encoding="utf-8", timeout=120, check=False,
             ).stdout
-        import html as html_lib
-        import re
+        return dom
+
+    @staticmethod
+    def page_text(html: str) -> str:
+        dom = RecipeRenderTests.dom(html)
         text = re.sub(r"<script.*?</script>|<style.*?</style>", " ", dom, flags=re.S)
         return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", text)))
 
@@ -321,7 +371,7 @@ class RecipeRenderTests(unittest.TestCase):
         snapshot = self.fixture_snapshot(True)
         for v in snapshot["versions"]:
             v["fitness"] = 0.9 if v["label"] == "v4" else 0.3
-        snapshot["webUiBest"] = collect_discovery.web_ui_best(snapshot["versions"])
+        snapshot["webUiBest"] = {"version": 4, "label": "v4", "fitness": 0.9}
         self.relead(snapshot)
         text = self.page_text(build_report.build(snapshot, self.recipe_page(), "Title"))
         self.assertIn("v4 is the Web UI’s Best: the highest Composite score", text)
@@ -462,6 +512,19 @@ class MaintainReportTests(unittest.TestCase):
         severe = RecipeRenderTests.page_text(build_report.build(snapshot, page, "Maintain")).split("How severe are the open issues?")[1].split("Where do they sit")[0]
         self.assertIn("1 high open: fix or triage these first", severe)
         self.assertEqual(severe.count("1 high"), 1, severe)
+
+
+class RecipeLeadMetricTests(unittest.TestCase):
+    """The documented page leads with the collector's bestLines.metric, the Web UI's lead, never the first target listed."""
+
+    @unittest.skipUnless(check_report.find_chrome(), "no Chrome or Chromium")
+    def test_the_recipe_leads_with_the_collectors_metric(self) -> None:
+        snap = low_then_high()  # db_size_mb, an unchanged target, listed first; latency_ms in a higher importance tier
+        self.assertEqual(snap["bestLines"]["metric"], "latency_ms")
+        dom = RecipeRenderTests.dom(build_report.build(snap, RecipeRenderTests.recipe_page(), "Lead metric"))
+        header = re.search(r"<header[^>]*>(.*?)</header>", dom, re.S).group(1)
+        self.assertIn("latency_ms", header)
+        self.assertNotIn("db_size_mb", header)
 
 
 if __name__ == "__main__":
