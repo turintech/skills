@@ -84,6 +84,12 @@ def static_checks(html: str) -> list[str]:
         problems.append("MONOSPACE: the report uses one sans family with tabular figures, no monospace")
     if re.search(r"\bfetch\(|XMLHttpRequest", html):
         problems.append("LIVE FETCH: the page must embed its data, not fetch it")
+    # A page must open with an HTML sniff signature, or it is served and published as plain text.
+    if not re.match(r"\s*<(!doctype html|html|head|title|body|script|style|div)\b", html, re.I):
+        problems.append("NOT HTML: the page must start with <!doctype html>, <html>, <head> or <title>")
+    # Without it, a page served with no charset header shows "·" as "Â·".
+    if not re.search(r'<meta\s+charset=["\']?utf-8', html[:1024], re.I):
+        problems.append('NO <meta charset="utf-8"> in the first 1024 bytes')
     if "<title>" not in html[:8192]:
         problems.append("NO <title> in the first 8KB")
     return problems
