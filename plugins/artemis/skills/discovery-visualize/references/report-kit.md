@@ -23,7 +23,8 @@ This is the default report, best vs baseline ([report-design.md](report-design.m
 
 ```js
 const R = ArtemisReport, S = SNAPSHOT, F = R.fmt;
-const key = S.metrics.find(m => m.kind === 'target' && m.role !== 'reference').key;
+// The lead metric the collector picked, the one the Web UI's Versions graphs open on; the first target only without one.
+const key = (S.bestLines && S.bestLines.metric) || S.metrics.find(m => m.kind === 'target' && m.role !== 'reference').key;
 const def = S.metrics.find(m => m.key === key), unit = def.unit || '', up = def.higherIsBetter;
 const word = up ? 'faster' : 'lower';  // the metric's own word: faster, smaller, more accurate
 const worse = up ? 'slower' : 'higher';  // and for a best version that is still behind the baseline
@@ -95,7 +96,7 @@ f1.bullets([changed]);
 f1.caption(singleRun ? 'One run of each, so no version is confirmed better or worse: rerun the baseline and the versions you like to find out.'
   : 'Each panel is one metric: the baseline and ' + winV.label + ', as means. The badge is Artemis’s change, on the metric’s own aggregator, as in the Web UI.');
 
-// Figure 2: every run of the target metric, the baseline against the best version, only when the collector had each reading.
+// Figure 2: every run of the lead metric, the baseline against the best version, only when the collector had each reading.
 const runsKnown = !singleRun && Array.isArray(base.runs) && Array.isArray(winM.runs);
 if (runsKnown) {
   const fr = R.figure(page, { question: 'Every benchmark run: the baseline against the best version' });
@@ -160,7 +161,7 @@ R.bullets(page, [
   perVersion + ' benchmark runs per version, ' + base.count + ' for the baseline, on the same runner',
   'Verdicts, % changes and 95% intervals are Artemis’s own (artemis discovery compare), as the Web UI shows them',
   fits.length >= 3 && new Set(fits).size === 1 ? 'Every scored version has the same Composite score, ' + F.num(fits[0], 2) : '',
-  byComposite ? 'Best version: the highest Composite score among the versions that scored, as the Web UI picks it; an earlier version wins a tie' : '',
+  byComposite ? 'Best version: the one the Web UI badges Best, the highest Composite score, as falcon names it on the run' : '',
   ...S.steering.points.map(p => 'Steered' + (p.firstLabel ? ' before ' + p.firstLabel : ' after the last version') + ': “' + F.short(p.guidance, 120) + '”'),
   S.steering.reason ? 'Steers not shown: ' + S.steering.reason : '',
   t && t.recommendedReadings ? 'Artemis suggests ' + t.recommendedReadings + ' runs per side to settle ' + winV.label : '',

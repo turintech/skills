@@ -83,8 +83,8 @@ On a host without Artifacts the box says **OPEN YOUR REPORT** and the line under
 
 These override any host chart default:
 
-- The headline version is the Web UI's Best (`webUiBest`, the highest Composite score), and the page says that is how it was chosen. When a measured metric's own best version differs, say so up front. Without a Web UI Best, lead with the raw winner on the target metric and say why.
-- Rank versions within a metric by Artemis's change against the baseline from `discovery compare` (the collector's `rankings`). The Composite score (`fitnessScore`) is a roll-up of the metrics by importance tier: it picks the headline version, never a per-metric rank or a verdict.
+- The headline version is the Web UI's Best (`webUiBest`, the highest Composite score), and the page says that is how it was chosen. When a measured metric's own best version differs, say so up front. Without a Web UI Best, lead with the raw winner on the lead metric (`bestLines.metric`, the one the Web UI's Versions graphs open on) and say why.
+- Rank versions within a metric as the Web UI does, falcon's "better" verdicts first, then the largest change against the baseline from `discovery compare` (the collector's `rankings`). The Composite score (`fitnessScore`) is a roll-up of the metrics by importance tier: it picks the headline version, never a per-metric rank or a verdict.
 - Use the **raw** per-metric winner for each metric's own best. A per-metric **eligible** winner requires `lifecycle=completed`, `executionStatus=success`, and `experimentStatus != refuted`; when the raw winner fails that gate, warn clearly and show the eligible alternative secondarily.
 - Never claim one overall winner for multiple objectives unless the user supplied the aggregation rule. The Web UI's Best is the platform's own rule (the Composite score): name it as that, not as the best on every metric.
 - The collector reads each metric's direction from the platform only. When `higherIsBetter` is `null`, the metric has no ranking or winner: ask the user which way is better before naming one.
