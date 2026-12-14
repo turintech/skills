@@ -4,6 +4,8 @@ For a summary of a project's Maintain board, and for "chart", "graph" or "visual
 
 ## Collect
 
+Resolve a project the user names to its UUID as SKILL.md's *Requirements* says, which covers names several projects share.
+
 ```bash
 artemis --output-format json maintain issues list --project "<project-id>" --status all --all > /tmp/maintain-issues.json
 python3 - <<'PY'
