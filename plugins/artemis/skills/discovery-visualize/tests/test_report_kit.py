@@ -60,6 +60,16 @@ class KitTests(unittest.TestCase):
         # Data cannot close its own script element.
         self.assertNotIn('"</script>"', html)
 
+    def test_built_page_sniffs_as_html_and_declares_utf8(self) -> None:
+        html = build_report.build({}, PAGE, "Title")
+        # <title> is an HTML sniff signature; <meta> is not.
+        self.assertTrue(html.startswith("<title>"))
+        self.assertRegex(html[:1024], '<meta charset="utf-8">')
+        self.assertIn("NOT HTML", " ".join(check_report.static_checks('<meta charset="utf-8">\n' + html)))
+        self.assertIn("NO <meta charset", " ".join(check_report.static_checks(html.replace('<meta charset="utf-8">', ""))))
+        for spelling in ("<meta charset=utf-8>", "<META CHARSET='UTF-8'>"):
+            self.assertNotIn("NO <meta charset", " ".join(check_report.static_checks(html.replace('<meta charset="utf-8">', spelling))))
+
     def test_built_page_passes_static_checks(self) -> None:
         self.assertEqual(check_report.static_checks(build_report.build({}, PAGE, "Title")), [])
 

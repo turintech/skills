@@ -30,7 +30,7 @@ The board has four **lanes**: `untriaged`, `triaged`, `in_progress`, `done`. A f
 ## Requirements
 
 - `artemis status` OK on the target deployment.
-- An imported project with the code to scan (load `project-import` if there is none). Prefer the project **UUID** in anything scripted. `-p/--project` takes a UUID or a name: commands that change something accept only the UUID or the full name, while read commands also match part of a name and print a note on stderr when they guessed.
+- An imported project with the code to scan (load `project-import` if there is none). Prefer the project **UUID** in anything scripted. `-p/--project` takes a UUID or a name: commands that change something accept only the UUID or the full name, while read commands also match part of a name and print a note on stderr when they guessed. A name several projects share is refused. To resolve a name yourself, read `artemis --output-format json project list --all` (the default is one page of 20). If several projects share it, ask the user which, showing each id and `gitUrl`; for a read-only chart you may pick the most recently updated one (`updatedAt`), and say so with its id.
 - For **publish / pr** only: the project's git connection must have push access. Maintain's `publish` and `pr` push to GitHub.
 - Optionally `jq`; the snippets use it, but any JSON filter works.
 
@@ -234,25 +234,26 @@ artemis maintain issues fix <ISS-n> --discovery --project <p> \
 
 ### Your own coding agent
 
-The Web UI's **Copy for local agent**:
+Follow these steps whether you pipe the brief to another agent or you are that agent, working in the user's checkout. If you pipe it to another agent, that agent runs steps 2 to 5 from the brief; you still run step 6.
 
-```bash
-artemis maintain issues prompt <id>... --project <p> | my-coding-agent
-```
+1. Read the fix brief, the Web UI's **Copy for local agent**. Always start here, not from `issues get`. In text mode only the prompt goes to stdout, so it can also be piped to another agent:
+   ```bash
+   artemis maintain issues prompt <id>... --project <p>
+   ```
+2. Read the code first. If the finding holds, `artemis maintain issues transition <id> --to triaged --source local_agent -p <p>`; if it is a false positive, say so and stop there.
+3. Put the work on the board: `artemis maintain issues transition <id> --to in_progress --source local_agent -p <p>`.
+4. Make the edit in the checkout and leave it uncommitted.
+5. Check `git status` first, then bring the fix back as a Branch, which moves the Issues to done:
+   ```bash
+   artemis maintain issues submit-local-fix <id>... --project <p>
+   ```
+   - `submit-local-fix` uploads what differs from `HEAD`, so committed work shows no changes, and it refuses if the checkout has moved past the commit the fix is based on.
+   - It sends modified tracked files only. Add new files with `--include-untracked`, or name exact files with `--path`.
+   - Issues fixed by one edit go in one call, so they share the Branch.
+   - `--keep-open` attaches the Branch without moving the Issue to done.
+6. Read the Issue back with `artemis maintain issues get <id> -p <p>` and name the **Branch ID** it prints (`changesetId` in JSON). Link it as `<deployment-base-url>/projects/<project-uuid>/branches/<changeset-id>/changes`, as for the fix agent.
 
-In text mode only the prompt goes to stdout. While that agent works in the user's checkout, put its progress on the board and bring the fix back as a Branch:
-
-```bash
-artemis maintain issues transition <id> --to in_progress --source local_agent -p <p>
-artemis maintain issues submit-local-fix <id>... --project <p>  # uploads the changed files, moves them to done
-```
-
-- Leave the fix uncommitted, on the project's current head: it uploads what differs from `HEAD`, so committed work shows no changes, and it refuses if the checkout has moved past the commit the fix is based on.
-- It sends modified tracked files only. Add new files with `--include-untracked`, or name exact files with `--path`.
-- Issues fixed by one edit go in one call, so they share the Branch.
-- `--keep-open` attaches the Branch without moving the Issue to done.
-- Then link the Branch, from the Issue's `changesetId` (`maintain issues get`), as for the fix agent.
-- Don't move an Issue to `done` by hand when you have a fix to attach: once it is done, no Branch can be attached.
+Don't move an Issue to `done` by hand when you have a fix to attach: once it is done, no Branch can be attached. The brief ends by moving the Issue to done; after `submit-local-fix` that move only reports it is already done, and with `--keep-open` skip it.
 
 ## 7. Ship: branch and/or PR
 
