@@ -27,7 +27,7 @@ metadata:
 
 Never redo a step that is done. Check the state first, start at the first thing missing, and hand each step to the skill that owns it. Do not start a second runner on a machine that has one, replace commands that already produce a number, create a second `artemis/measure` branch, or start another Discovery when one is queued, running, or has already completed for the same request. A project is the user's choice: reuse it when they are continuing that work, and import a fresh one when they want to start afresh (section 4).
 
-Carry these between skills so nothing is asked twice: deployment and whether the CLI is authenticated to it; the CLI download directory, when the prompt gave one, for `cli-setup`; repository URL and branch; project id; the runner kind, `python` or `go`, settled once as `runner-setup`'s *Which runner* says (a reused project's own `runnerKind`, otherwise the user's) and passed to both `project-import` and `runner-setup`, so the project and its runner agree; branch id (`changesetId`) and the commit it holds; script id; runner name and what its machine has installed; validation id; run id.
+Carry these between skills so nothing is asked twice: deployment and whether the CLI is authenticated to it; the CLI download directory, when the prompt gave one, for `cli-setup`; repository URL and branch; project id; branch id (`changesetId`) and the commit it holds; script id; runner name and what its machine has installed; validation id; run id.
 
 ## 0. Look before asking
 
@@ -38,10 +38,10 @@ Check silently, and skip later steps that are already done. These checks only re
 | Assistant host | Claude Code, Cursor, Codex, or GitHub Copilot |
 | Skills up to date | Load `cli-setup` and run its *Check versions* step 1 once, after the host is known and before the other checks, even when the CLI already works, unless the setup prompt says to use the installed skills as they are. The one check that may speak: one line before it runs, and a reload request only if it updated something, or if they were installed this session and are not loaded yet |
 | Browser control | Not checked here. Only when the user asks for the browser, section 3 hands over to `cli-follow-along` section 1 |
-| Operating system | `uname -s`, for `runner-setup`'s platform check |
+| Operating system | `uname -s`, for the CLI build `cli-setup` picks, which is also the runner |
 | Demo toolchain | Unless the user brought their own code, and when the runner will run on this machine: the check below. The demo builds with CMake 3.20 or newer (`ctest --test-dir`) and a C++ compiler and benchmarks with Python 3. A missing tool is the user's to install before the runner step: name it and the command, such as `brew install cmake` or `sudo apt install cmake g++ python3` |
 | CLI | `artemis --version` meets this skill's `artemis-cli-min` by `cli-setup`'s `cli_meets_min` (*Verify*; a dev build counts from its date) (1.1.32, the highest of the Artemis skills, so neither the later steps here nor a skill the user moves on to, such as `maintain`, stops for an update). Check the ceiling too, `artemis-cli-max` (1.2.0) by `cli-setup`'s *The ceiling*: at or above it, warn in one line and carry on. If it is older or missing, note it: `cli-setup` updates it in section 5, after the welcome and the plan. Then `artemis status` names the deployment in hand, and `artemis runner list` succeeds. If they fail with `x509` or "unknown authority", follow `cli-setup`'s *Deployments with a self-signed certificate*: `ARTEMIS_SSL_CERT_FILE`, never `SSL_CERT_FILE` |
-| Runner | `artemis runner list` shows one online, of the runner kind, whose name matches a local process (`runner-setup`, *Whose runner is that?*): an `artemis-runner start` process at least `runner-setup`'s `artemis-runner-min` (5.3.0) for `python`, upgraded by `runner-setup` before step 5 if older, or an `artemis runner start` process for `go` |
+| Runner | `artemis runner list` shows one online whose name matches a local `artemis runner start` process (`runner-setup`, *Whose runner is that?*). Its version is the CLI's, checked above |
 | Projects | `artemis --output-format json project list --all`. **`--all` matters**: the default is one page of 20. Match a given project id here and keep its `gitUrl`, `gitBranch` and `gitHash` |
 | Commands already stored | `artemis project scripts list --project <id>` |
 | The code, locally | `git -C . remote get-url origin` against the project's `gitUrl` |
@@ -133,7 +133,7 @@ Hand each missing item to its skill. When a step is the user's, say so and show 
 |---|---|---|---|
 | CLI installed and signed in | `cli-setup` | Creates an API key and enters it in their own terminal | |
 | Git access | `project-import`, its section 3 only: keep the key UUID; the import itself waits for the plan's Import step | For the demo: clicks **Connect to GitHub** on the Git page if there is no `github_*` key (the CLI needs one even for the public demo). Own code: connects a key for the repository's git service if none can read it | `<deployment-base-url>/settings/git`; they say "done" when the GitHub section shows **Connected**, or when the access key is saved if the page has no Connect button |
-| Runner on this machine | `runner-setup` | Nothing: the agent downloads a Python runner and starts it with the CLI's API key, or starts the CLI as a Go runner | Its name, online. Once the project exists: `<deployment-base-url>/settings/project/execution?projectId=<project-id>` (**Runner and Scripts**; older deployments: `/projects/<project-id>/settings/execution`) |
+| Runner on this machine | `runner-setup` | Nothing: the agent registers the CLI as a runner and starts it on the CLI's own login | Its name, online. Once the project exists: `<deployment-base-url>/settings/project/execution?projectId=<project-id>` (**Runner and Scripts**; older deployments: `/projects/<project-id>/settings/execution`) |
 | Project imported or reused | `project-import` | Nothing | `<deployment-base-url>/projects/<project-id>`: the project's overview page |
 
 Whichever runner `runner-setup` reuses or starts is the one every later step uses; pass it on rather than asking.
@@ -153,10 +153,10 @@ What the Web UI's setup flow does by hand: an Artemis branch, commands that prod
 |---|---|---|---|---|
 | 1. CLI signed in | `cli-setup` | Already done in section 5 | Same | |
 | 2. A branch over the current code | this skill | `changeset create`, below | Same | The project, then **Branches**: a branch named `artemis/measure` |
-| 3. A runner that can build it | `runner-setup` | Reuse or start one; for an own project, its toolchain probe | Section 0's demo toolchain check instead | |
+| 3. A runner that can build it | `runner-setup` | Reuse or start one, and set it as the project's runner if the project has none (*Verify*); for an own project, its toolchain probe | Section 0's demo toolchain check instead | |
 | 4. Commands that produce a number | `repo-command-setup` | Pass it the branch and runner from steps 2 and 3. Its `repo-command-setup` §5b run on them is step 5; do not run it again | Commands fixed in 7a; tell it to skip its own verification | |
 | 5. A measured run on the branch | this skill | `changeset validate` on the runner, post the start block (below), then wait in one bounded loop (`repo-command-setup` §5b) | About a minute | The branch's **Scripts** tab, under **Script runs**: one run, passed |
-| 6. Metrics confirmed | this skill | Read the values from `changeset validation logs`, not `validation get` | `simulation_fps` near 32 | The same run, with its number |
+| 6. Metrics confirmed | this skill | Read the values under **Measurements** in `changeset validation get` (`measurements` in JSON) | `simulation_fps` near 32 | The same run, with its number |
 | 7. Discovery from that branch | `discovery-start` | Pass the branch, script, runner, task and the settings below | Settings and target files from 7a | The project, then **Discover**, then the run: experiments filling in; later the run's **Versions** and the winning version |
 
 A step is not finished until its "Tell them" line has been said.
@@ -207,7 +207,7 @@ Take the expected time only from a measurement (the table's "About a minute" for
 
 The loop is `repo-command-setup` §5b's. Wait in one shell call: 30 seconds between checks, at most 8 minutes. Give that shell call a 10-minute timeout, or run it in the background. If it is still `created` or `running` after a second loop, stop and report it with `execution-log-inspect` (a validation behind an offline runner stays `created`); never start another validation.
 
-**Step 6.** If the benchmark passed but wrote no metrics, fix the script with `repo-command-setup` and run step 5 again before going near Discovery. Report the value in the repository's own units. If compile took more than about 5 minutes on the runner, every version pays it again: set up a build cache with `workspace-setup`, measure again, then go to step 7.
+**Step 6.** If the benchmark passed but wrote no metrics, fix the script with `repo-command-setup` and run step 5 again before going near Discovery. Report the value in the repository's own units. If compile took more than about 5 minutes on the runner, check that the runner keeps build directories (`runner-setup`), so later versions build incrementally; when the build keeps its state outside the repository, set up a build cache with `workspace-setup`, measure again, then go to step 7.
 
 **Step 7.** If a run is queued or running, give its link and hand over to `discovery-inspect`. If one has completed and the user asked for a first run, that request is met: give its result with the link and the date it ran, never as this session's result, and offer to steer it (`discovery-steer`), start a fresh run (it uses account credits), or set up their own project. Otherwise hand these to `discovery-start`:
 
