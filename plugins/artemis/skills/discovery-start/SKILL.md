@@ -172,7 +172,7 @@ done; printf '%s' "$out" | python3 -c 'import json,sys; r=json.load(sys.stdin); 
 
 A `skip` run executes nothing, so it never gets a `baselineVersionSha`; the loop waits only for its `metricsSchema`.
 
-If baseline finalization is delayed, use `discovery-inspect` to compare the run record with runner activity. Large task logs can delay ingestion; see [advanced log control](../repo-command-setup/ADVANCED.md#control-log-volume).
+If baseline finalization is delayed, use `discovery-inspect` to compare the run record with runner activity.
 
 Use **`discovery baseline set`** only with a hand-authored schema whose `metricId` values are real project metric UUIDs, never placeholders:
 

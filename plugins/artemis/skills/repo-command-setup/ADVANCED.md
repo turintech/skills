@@ -6,7 +6,6 @@ Use these patterns only when the clean-checkout contract in `SKILL.md` is insuff
 - **Managed service lifecycle solves benchmarks that require a long-running process.** The command sequence must stop the old service, install the new version, start that exact version, wait for readiness, and prevent stale processes from serving the benchmark.
 - **ML/GPU workspace solves large assets and scarce hardware state.** Models, datasets, compiled extensions, and environments may be too large to recreate per task, while leaked GPU processes or caches can corrupt later measurements.
 - **Metric stabilization solves environment-driven ranking errors.** Thread placement, warm-up state, shared-machine load, and an unsuitable statistic can move measurements more than the code change does.
-- **Log control solves upload-bound evaluation latency.** Artemis uploads command output before finalizing an observation; multi-megabyte compile logs can make a successful baseline appear hung.
 - **Runner-specific troubleshooting solves differences between a developer checkout and the runner's extracted source.** Missing Git metadata, shell initialization, tools, permissions, or environment activation often explain commands that work locally but fail remotely.
 
 These are escape hatches, not defaults. They introduce machine-specific state and must preserve the identity of the version's source, correctness gates, metric location, and reproducibility.
@@ -121,50 +120,6 @@ Statistic selection and noise-floor measurement belong to the benchmark harness'
 - Keep runner load and resource limits consistent across baseline and generated versions.
 
 Run the complete benchmark repeatedly in fresh processes after changing runner controls. Do not tune the environment or statistic after seeing which version wins.
-
-## Control log volume
-
-### Problem
-
-A Python runner uploads each task log before the platform finalizes the observation. Large compile logs directly add wall-clock latency and can make a completed benchmark look stuck. A Go runner streams each command's output while it runs, so log size adds no wait after the command exits, and none of this section applies to it.
-
-Measure before changing verbosity. Useful rough observations from prior runs were:
-
-| Per-task log size | Delay after benchmark exit |
-|---|---:|
-| Under 100 KB | Seconds |
-| Around 5 MB | One or more minutes |
-| Around 25 MB | Many minutes |
-
-Common sources are compiler warning cascades, verbose dependency builds, CMake informational output, and echoed recipes.
-
-Locate the runner's per-task log after a representative compile and measure it directly:
-
-```bash
-wc -c -l /path/to/runner/task.log
-```
-
-Reduce only understood noise:
-
-- CMake: consider `--log-level=WARNING -Wno-dev -DCMAKE_INSTALL_MESSAGE=NEVER`.
-- Make: `MAKEFLAGS=-s` suppresses recipe echo; Ninja is already quieter.
-- Compiler warning cascades: suppress only warnings confirmed to originate in third-party or compiler headers, and check whether command-line build flags replace rather than extend repository defaults.
-- pip: avoid `--quiet` by default. It can hide package-resolution or broken-wheel failures that surface later as misleading import errors.
-- Verbose build steps: capture output and print it only on failure.
-
-```bash
-set -eu
-BUILD_LOG=".artemis_run/build.log"
-mkdir -p "$(dirname "$BUILD_LOG")"
-<build-command> >"$BUILD_LOG" 2>&1 || {
-  rc=$?
-  echo "build failed; showing final log section" >&2
-  tail -n 500 "$BUILD_LOG" >&2
-  exit "$rc"
-}
-```
-
-Do not hide package-resolution failures or actual compiler errors merely to reduce upload size.
 
 ## Runner checkout has no Git metadata
 
