@@ -60,6 +60,16 @@ class KitTests(unittest.TestCase):
         # Data cannot close its own script element.
         self.assertNotIn('"</script>"', html)
 
+    def test_built_page_sniffs_as_html_and_declares_utf8(self) -> None:
+        html = build_report.build({}, PAGE, "Title")
+        # <title> is an HTML sniff signature; <meta> is not.
+        self.assertTrue(html.startswith("<title>"))
+        self.assertRegex(html[:1024], '<meta charset="utf-8">')
+        self.assertIn("NOT HTML", " ".join(check_report.static_checks('<meta charset="utf-8">\n' + html)))
+        self.assertIn("NO <meta charset", " ".join(check_report.static_checks(html.replace('<meta charset="utf-8">', ""))))
+        for spelling in ("<meta charset=utf-8>", "<META CHARSET='UTF-8'>"):
+            self.assertNotIn("NO <meta charset", " ".join(check_report.static_checks(html.replace('<meta charset="utf-8">', spelling))))
+
     def test_built_page_passes_static_checks(self) -> None:
         self.assertEqual(check_report.static_checks(build_report.build({}, PAGE, "Title")), [])
 
@@ -438,11 +448,11 @@ class RecipeRenderTests(unittest.TestCase):
 
 
 class MaintainReportTests(unittest.TestCase):
-    """maintain-report.md's page, on a small synthetic board."""
+    """maintain's board-report.md page, drawn with this kit on a small synthetic board."""
 
     @unittest.skipUnless(check_report.find_chrome(), "no Chrome or Chromium")
     def test_maintain_page_renders(self) -> None:
-        page = (ROOT / "references" / "maintain-report.md").read_text(encoding="utf-8").split("```js\n", 1)[1].split("\n```", 1)[0]
+        page = (ROOT.parent / "maintain" / "references" / "board-report.md").read_text(encoding="utf-8").split("```js\n", 1)[1].split("\n```", 1)[0]
         lanes = ["untriaged", "triaged", "in_progress", "done"]
         issues = [{"status": "open", "severity": sev, "lane": lanes[i % 4], "validity": "not_set"}
                   for i, sev in enumerate(["critical", "high", "high", "medium", "low", "low", "low"])]
@@ -456,7 +466,7 @@ class MaintainReportTests(unittest.TestCase):
     # Only High issues: the first line already names them, so the count isn't repeated as a bare "1 high".
     @unittest.skipUnless(check_report.find_chrome(), "no Chrome or Chromium")
     def test_the_count_is_not_repeated_when_the_first_line_says_it(self) -> None:
-        page = (ROOT / "references" / "maintain-report.md").read_text(encoding="utf-8").split("```js\n", 1)[1].split("\n```", 1)[0]
+        page = (ROOT.parent / "maintain" / "references" / "board-report.md").read_text(encoding="utf-8").split("```js\n", 1)[1].split("\n```", 1)[0]
         snapshot = {"projectId": "p1234567", "projectName": "Smoke", "webUrl": "#",
                     "issues": [{"status": "open", "severity": "high", "lane": "untriaged", "validity": "not_set"}]}
         severe = RecipeRenderTests.page_text(build_report.build(snapshot, page, "Maintain")).split("How severe are the open issues?")[1].split("Where do they sit")[0]
