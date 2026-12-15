@@ -243,7 +243,7 @@ It is trusted in addition to the system roots, so other deployments keep working
 
 - **The path is the user's, and absolute.** Never `~` or `$HOME` in a command they paste, because your `HOME` and their shell's need not match.
 - **It only lasts for that shell.** When `artemis config set --help` lists `network.ca_cert`, `artemis config set network.ca_cert /absolute/path/to/ca-bundle.pem` keeps it for good, with no shell file. Otherwise, making it permanent means editing their shell startup file, so say which file and why, and ask before writing to it. A login shell reads `~/.bash_profile` or `~/.profile` and ignores `~/.bashrc` unless one sources the other.
-- **The runner is the CLI**, so `artemis runner start` trusts the same bundle. Store it with `network.ca_cert`, so a runner started from another shell has it too. See `runner-setup`.
+- **The runner is the CLI**, so it trusts the same bundle. Store it with `network.ca_cert`, so a runner started from another shell has it too. See `runner-setup`.
 
 Verify in a fresh login shell rather than the one where you just exported it:
 

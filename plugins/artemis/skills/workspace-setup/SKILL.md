@@ -46,7 +46,7 @@ Compile syncs the version into the built tree and rebuilds:
 ```bash
 set -eu
 ORIG="$PWD"
-WORKSPACE="/absolute/path/on/runner/artemis-workspaces/<project>"   # literal path; the runner sees only env exported before artemis runner start
+WORKSPACE="/absolute/path/on/runner/artemis-workspaces/<project>"   # literal path; the runner sees only env exported before it was started
 # confirm the workspace is seeded at the platform commit, then:
 # sync every path the agent may change from "$ORIG" into "$WORKSPACE"
 # rebuild incrementally in "$WORKSPACE"
@@ -57,7 +57,7 @@ Benchmark measures that tree and copies results back to `$PWD`:
 ```bash
 set -eu
 ORIG="$PWD"
-WORKSPACE="/absolute/path/on/runner/artemis-workspaces/<project>"   # literal path; the runner sees only env exported before artemis runner start
+WORKSPACE="/absolute/path/on/runner/artemis-workspaces/<project>"   # literal path; the runner sees only env exported before it was started
 rm -f "$ORIG/artemis_results.json" "$ORIG/artemis_results.csv"
 # run the headless benchmark against "$WORKSPACE"
 # copy the fresh numeric results file back to "$ORIG"
