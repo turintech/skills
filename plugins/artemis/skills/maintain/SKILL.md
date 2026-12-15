@@ -30,7 +30,7 @@ The board has four **lanes**: `untriaged`, `triaged`, `in_progress`, `done`. A f
 ## Requirements
 
 - `artemis status` OK on the target deployment.
-- An imported project with the code to scan (load `project-import` if there is none). Prefer the project **UUID** in anything scripted. `-p/--project` takes a UUID or a name: commands that change something accept only the UUID or the full name, while read commands also match part of a name and print a note on stderr when they guessed. A name several projects share is refused. To resolve a name yourself, read `artemis --output-format json project list --all` (the default is one page of 20). If several projects share it, ask the user which, showing each id and `gitUrl`; for a read-only chart you may pick the most recently updated one (`updatedAt`), and say so with its id.
+- An imported project with the code to scan (load `project-import` if there is none). Prefer the project **UUID** in anything scripted. `-p/--project` takes a UUID or a name: commands that change something accept only the UUID or the full name, while read commands also match part of a name and print a note on stderr when they guessed. A name several projects share is refused. To resolve a name yourself, read `artemis --output-format json project list --all` (the default is one page of 20). If several projects share it, ask the user which, showing each id and `gitUrl`, even for a read-only chart.
 - For **publish / pr** only: the project's git connection must have push access. Maintain's `publish` and `pr` push to GitHub.
 - Optionally `jq`; the snippets use it, but any JSON filter works.
 
