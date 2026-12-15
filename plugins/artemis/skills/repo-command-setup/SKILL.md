@@ -37,7 +37,7 @@ Verification is part of this skill. Skip it for known-good commands, such as the
 
 ## Execution contract
 
-A validation runs a script's commands on the selected runner, in a fresh checkout of the version under test, from the repository root. The commands fall into three phases:
+A validation runs a script's commands on the selected runner, in a checkout of the version under test, from the repository root. The runner keeps a few build directories per project and brings each version into one in place, so an earlier version's build output can still be there. The commands fall into three phases:
 
 - **setup** (`--setup-cmd`): runs once, in order. Build and test go here. Every setup command runs even when an earlier one failed, so chain dependent steps with `&&` inside one command. Any failed setup command fails the validation and skips the benchmark.
 - **benchmark** (`--benchmark-cmd`): runs only when every setup command passed. It is the only phase that repeats and the only one measured.
@@ -229,7 +229,7 @@ artemis changeset validation get "<validation-id>" --project "<project-uuid>"
 artemis changeset validation logs "<validation-id>" --project "<project-uuid>"
 ```
 
-Confirm every command shows `exitCode: 0` and that the intended runner and toolchain were used. If compile takes more than about 5 minutes, every Discovery version repeats it: use `workspace-setup` for an incremental build before Discovery. `validation get` and `validation logs` both read through the platform; no access to the runner host is needed.
+Confirm every command shows `exitCode: 0` and that the intended runner and toolchain were used. If compile takes more than about 5 minutes, check that the runner keeps build directories (`runner-setup`), so later versions build incrementally; when the build keeps its state outside the repository, use `workspace-setup` before Discovery. `validation get` and `validation logs` both read through the platform; no access to the runner host is needed.
 
 `validation get` lists each metric the benchmark wrote under **Measurements** (`measurements` in JSON, each with its `name` and `mean`); a passing benchmark with none there wrote no results file the runner could read. Read command output with `validation logs`, or `execution-log-inspect` with the validation's id, not a per-command `logId`.
 
@@ -252,7 +252,7 @@ Use the verified commands unchanged:
 
 ## Advanced cases
 
-Read [ADVANCED.md](ADVANCED.md) when clean-checkout execution is impractical because of expensive rebuilds, a required long-running service, large ML assets or GPU state, or runner-only failures. The advanced patterns trade portability for operational feasibility and require explicit safeguards.
+Read [ADVANCED.md](ADVANCED.md) when running from the version's checkout is impractical because of expensive rebuilds the runner's build directories do not avoid, a required long-running service, large ML assets or GPU state, or runner-only failures. The advanced patterns trade portability for operational feasibility and require explicit safeguards.
 
 ## Completion checklist
 

@@ -1,8 +1,8 @@
 # Advanced repository command patterns
 
-Use these patterns only when the clean-checkout contract in `SKILL.md` is insufficient. Runner commands run under `/bin/sh`, so write POSIX shell: no `pipefail`, `[[ ]]`, arrays or `PIPESTATUS`. Start by identifying the specific problem being solved:
+Use these patterns only when the execution contract in `SKILL.md` is insufficient. Runner commands run under `/bin/sh`, so write POSIX shell: no `pipefail`, `[[ ]]`, arrays or `PIPESTATUS`. Start by identifying the specific problem being solved:
 
-- **Persistent build workspace solves expensive clean rebuilds.** Reinstalling dependencies, regenerating assets, or recompiling a large project for every version can dominate the optimization budget. A dedicated workspace preserves costly machine-local state while refreshing the source under test.
+- **Persistent build workspace solves expensive rebuilds the runner's build directories do not avoid.** Dependencies, generated assets or a large build kept outside the repository's folder are redone for every version and can dominate the optimization budget. A dedicated workspace preserves costly machine-local state while refreshing the source under test.
 - **Managed service lifecycle solves benchmarks that require a long-running process.** The command sequence must stop the old service, install the new version, start that exact version, wait for readiness, and prevent stale processes from serving the benchmark.
 - **ML/GPU workspace solves large assets and scarce hardware state.** Models, datasets, compiled extensions, and environments may be too large to recreate per task, while leaked GPU processes or caches can corrupt later measurements.
 - **Metric stabilization solves environment-driven ranking errors.** Thread placement, warm-up state, shared-machine load, and an unsuitable statistic can move measurements more than the code change does.
@@ -12,7 +12,7 @@ These are escape hatches, not defaults. They introduce machine-specific state an
 
 ## Persistent build workspace
 
-Use the `workspace-setup` skill when a clean build is prohibitively slow because the project needs expensive dependency installation, generated assets, compilation caches, or a large incremental build tree. It keeps a runner-owned built tree, syncs each version into it, rebuilds incrementally, and copies results back to `$PWD`. The sections below extend that workspace.
+Use the `workspace-setup` skill when builds stay prohibitively slow although the runner keeps build directories, because the project keeps expensive dependency installs, generated assets, compilation caches, or a large incremental build tree outside its own folder. It keeps a runner-owned built tree, syncs each version into it, rebuilds incrementally, and copies results back to `$PWD`. The sections below extend that workspace.
 
 ## Managed service lifecycle
 
