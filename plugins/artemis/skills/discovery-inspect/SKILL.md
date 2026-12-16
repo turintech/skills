@@ -25,7 +25,7 @@ The central rule is **completed does not mean passed**. Terminal status means th
 - `artemis --version` is at least `artemis-cli-min` (1.1.14, which has `discovery compare`); if it is older, load the skill and follow `cli-setup` first.
 - The `run_id` (from `discovery create`'s output, or `artemis discovery list --project <uuid>`).
 - If the run or version ID is unknown, ask for its Web UI URL and extract the project, discovery, and optional version UUIDs using the router: load the skill and follow `artemis` §2.
-- For a runner-executed failure, use the version's `processId` with `execution-log-inspect`, or use `artemis discovery versions logs <version-id>`.
+- For a runner-executed failure, use `artemis discovery versions logs <version-id>`, or `execution-log-inspect` with the version's `validationId`.
 - Optionally `jq`. Snippets below use it to filter `--output-format json`, but it is just one option — any JSON filter works (e.g. `python3 -c`).
 
 ## The inspection commands
@@ -88,19 +88,17 @@ When the deployment's path shape isn't known, link the project (`<deployment-bas
 
 ## Inspect runner output
 
-Use `artemis discovery versions logs <version-id>` or `execution-log-inspect` with the version's `processId` to diagnose compile, test, benchmark, and result-ingestion failures. A `generation_failed` version was never dispatched and has no runner task log; inspect its agent narration instead.
+Use `artemis discovery versions logs <version-id>`, or `execution-log-inspect` with the version's `validationId`, to diagnose compile, test, benchmark, and result-ingestion failures. Both print each command's output per repetition. A `generation_failed` version was never dispatched and has no runner task log; inspect its agent narration instead.
 
-Host-local runner daemon output is separate evidence for connection, polling, dispatch, and process-lifecycle problems. When shell access exists, its location depends on how the runner was started:
+The runner's own log on its host is separate evidence for connection, dispatch, and process-lifecycle problems. When shell access exists, its location depends on how the runner was started:
 
 - Started in the background with its output redirected: the file is wherever that redirect pointed, which `runner-setup` reports as the log path when it starts one.
-- Under a systemd unit — `journalctl -u artemis-runner --follow`.
-- Foreground in a terminal — it's already in view.
+- Under a systemd unit: `journalctl -u <unit> --follow`.
+- Foreground in a terminal: it's already in view.
 
 ### Baseline and evaluation delays
 
-After the benchmark exits, the runner uploads its task log before baseline finalization or version ingestion can complete. Large logs can make this gap last several minutes. Compare task-log timestamps with the run record before treating silence as a stall; see [advanced log control](../repo-command-setup/ADVANCED.md#control-log-volume).
-
-The next gap — evaluation finished to the next version being dispatched — is agent-side. Use timestamps in the narration and run record to distinguish continued planning from inactivity.
+The runner sends each command's output while it runs, so log size adds no wait once a benchmark exits. The gap from one evaluation finishing to the next version being dispatched is agent-side. Use timestamps in the narration and run record to distinguish continued planning from inactivity.
 
 ## Reading a run, in order
 

@@ -37,7 +37,7 @@ Verification is part of this skill. Skip it for known-good commands, such as the
 
 ## Execution contract
 
-A validation runs a script's commands on the selected runner, in a fresh checkout of the version under test, from the repository root. The commands fall into three phases:
+A validation runs a script's commands on the selected runner, in a checkout of the version under test, from the repository root. The runner keeps a few build directories per project and brings each version into one in place, so an earlier version's build output can still be there. The commands fall into three phases:
 
 - **setup** (`--setup-cmd`): runs once, in order. Build and test go here. Every setup command runs even when an earlier one failed, so chain dependent steps with `&&` inside one command. Any failed setup command fails the validation and skips the benchmark.
 - **benchmark** (`--benchmark-cmd`): runs only when every setup command passed. It is the only phase that repeats and the only one measured.
@@ -54,7 +54,7 @@ Each command runs in its own shell, so nothing carries over between commands exc
 - **truthful**: return non-zero when its phase fails;
 - **runner-compatible**: use tools and paths that exist on the selected runner, in POSIX shell.
 
-The benchmark reports its metrics in a results file (section 4), not on stdout, and a passing benchmark does not mean anything was measured: confirm the values in `changeset validation logs` (§5b).
+The benchmark reports its metrics in a results file (section 4), not on stdout, and a passing benchmark does not mean anything was measured: confirm the values under **Measurements** in `changeset validation get` (§5b).
 
 Do not configure Artemis with unverified commands unless verification was skipped under the rule above; then record them as unverified.
 
@@ -100,7 +100,7 @@ Measure the requested optimization target directly.
 - Warm up runtimes or kernels where required.
 - Use deterministic, representative inputs.
 - Emit the metric that should rank versions, with stable units and direction.
-- Keep diagnostic output concise enough to avoid delaying task-log upload.
+- Keep diagnostic output concise, so a failure is easy to find in the logs.
 
 ## 3. Make environment requirements explicit
 
@@ -229,9 +229,9 @@ artemis changeset validation get "<validation-id>" --project "<project-uuid>"
 artemis changeset validation logs "<validation-id>" --project "<project-uuid>"
 ```
 
-Confirm every command shows `exitCode: 0` and that the intended runner and toolchain were used. If compile takes more than about 5 minutes, every Discovery version repeats it: use `workspace-setup` for an incremental build before Discovery. `validation get` and `validation logs` both read through the platform; no access to the runner host is needed.
+Confirm every command shows `exitCode: 0` and that the intended runner and toolchain were used. If compile takes more than about 5 minutes, check that the runner keeps build directories (`runner-setup`), so later versions build incrementally; when the build keeps its state outside the repository, use `workspace-setup` before Discovery. `validation get` and `validation logs` both read through the platform; no access to the runner host is needed.
 
-`validation get` reports only `exitCode`, `runtime`, `cpu` and `memory`, never metric values. The values are in `validation logs`, as `artemis_results.json content:` followed by `Wrote N metric values to observation`. Read command output there, or with `execution-log-inspect` and the validate response's `processId`, not a per-command `logId`.
+`validation get` lists each metric the benchmark wrote under **Measurements** (`measurements` in JSON, each with its `name` and `mean`); a passing benchmark with none there wrote no results file the runner could read. Read command output with `validation logs`, or `execution-log-inspect` with the validation's id, not a per-command `logId`.
 
 For a discovery run the equivalent is `artemis discovery metrics "<run-id>" --all`, or `--stats` for mean, standard deviation and sample count across repeated measurements.
 
@@ -252,7 +252,7 @@ Use the verified commands unchanged:
 
 ## Advanced cases
 
-Read [ADVANCED.md](ADVANCED.md) when clean-checkout execution is impractical because of expensive rebuilds, a required long-running service, large ML assets or GPU state, excessive task logs, or runner-only failures. The advanced patterns trade portability for operational feasibility and require explicit safeguards.
+Read [ADVANCED.md](ADVANCED.md) when running from the version's checkout is impractical because of expensive rebuilds the runner's build directories do not avoid, a required long-running service, large ML assets or GPU state, or runner-only failures. The advanced patterns trade portability for operational feasibility and require explicit safeguards.
 
 ## Completion checklist
 

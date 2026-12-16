@@ -47,7 +47,7 @@ Otherwise confirm which runner to use before `discovery create`; do not select o
 
 Check whether the project already has a queued or running discovery:
 
-- Queuing is **per runner**: work on one runner process serializes; different runners execute concurrently. Several machines can share one runner name; see [parallel runners](FAST_TRACK.md#parallel-runners).
+- Queuing is **per runner**: a runner runs one validation at a time unless `runner.concurrent_validations` is raised, and then still one Discovery run's at a time by default; different runners execute concurrently. See [parallel runners](FAST_TRACK.md#parallel-runners).
 - An offline runner blocks its queue indefinitely, including later work assigned to it.
 
 ```bash
@@ -172,7 +172,7 @@ done; printf '%s' "$out" | python3 -c 'import json,sys; r=json.load(sys.stdin); 
 
 A `skip` run executes nothing, so it never gets a `baselineVersionSha`; the loop waits only for its `metricsSchema`.
 
-If baseline finalization is delayed, use `discovery-inspect` to compare the run record with runner activity. Large task logs can delay ingestion; see [advanced log control](../repo-command-setup/ADVANCED.md#control-log-volume).
+If baseline finalization is delayed, use `discovery-inspect` to compare the run record with runner activity.
 
 Use **`discovery baseline set`** only with a hand-authored schema whose `metricId` values are real project metric UUIDs, never placeholders:
 
